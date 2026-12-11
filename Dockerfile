@@ -5,7 +5,7 @@ WORKDIR /app
 
 COPY pyproject.toml ./
 COPY src ./src
-RUN pip install --no-cache-dir . && useradd --create-home --uid 1000 app
+RUN pip install --no-cache-dir ".[api]" && useradd --create-home --uid 1000 app
 
 USER app
 ENV DATA_DIR=/data

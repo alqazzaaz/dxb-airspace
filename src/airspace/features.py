@@ -67,6 +67,7 @@ def build(arr: pd.DataFrame, ref: pd.Series, typical_hourly: pd.Series | None = 
         rec30 = add_known[lo30:hi]
         rows.append({
             "idx": i, "entry_t": T, "landing_t": f.landing_t, "combo": f.combo,
+            "hex": f.hex, "sector": f.sector,  # internal join keys only; never published
             "n_in_ring": in_ring, "n_entered_15": entered(900), "n_entered_30": entered(1800),
             "n_landed_15": landed(900), "n_landed_30": landed(1800), "n_landed_60": landed(3600),
             "n_landed_3h": landed(3 * 3600),

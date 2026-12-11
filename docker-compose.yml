@@ -17,6 +17,27 @@ services:
         max-size: "10m"
         max-file: "5"
 
+  # Map + API. Bound to localhost only: NOT public. View via an SSH tunnel:
+  #   ssh -L 8000:localhost:8000 deploy@SERVER_IP   then open http://localhost:8000
+  # Going public (domain, HTTPS, disclaimer check, OpenSky/adsb.lol notices) is a separate decision.
+  api:
+    build: .
+    restart: unless-stopped
+    env_file: .env              # optional ADSBLOL_API_KEY (90 s polling instead of 180 s)
+    environment:
+      DATA_DIR: /data
+    volumes:
+      - ./data:/data:ro         # reads bundle, replay files, manifests; writes nothing
+    ports:
+      - "127.0.0.1:8000:8000"
+    command: ["uvicorn", "airspace.api:app", "--host", "0.0.0.0", "--port", "8000", "--log-level", "warning"]
+    mem_limit: 256m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
   # adsb.lol daily archive importer: a one-shot job, not a long-running service.
   # Started by the systemd timer (scripts/server/airspace-import.*) or by hand:
   #   docker compose run --rm importer airspace-import-adsblol --recent 3

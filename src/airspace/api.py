@@ -1,0 +1,111 @@
+"""Map API + static web page.
+
+  uvicorn airspace.api:app --port 8000        (DATA_DIR=data, BUNDLE_DIR=data/models/latest)
+
+Endpoints (no aircraft identifiers anywhere):
+  GET /api/meta            model card, replay days, map geometry (ring, sectors, runways)
+  GET /api/replay/{day}    precomputed replay file (airspace.replay), gzip JSON
+  GET /api/live            delayed anonymous positions + coverage estimate + time-of-day baseline
+  GET /                    the Leaflet map (src/airspace/web)
+"""
+
+import json
+import os
+import re
+from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
+from importlib import resources
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import Response
+from fastapi.staticfiles import StaticFiles
+
+from airspace.labels import ASMA_RADIUS_KM, SECTORS, airport_reference, load_runways
+from airspace.live import DELAY_S, LivePoller
+
+DATA_DIR = Path(os.environ.get("DATA_DIR", "data"))
+BUNDLE_DIR = Path(os.environ.get("BUNDLE_DIR", DATA_DIR / "models" / "latest"))
+REPLAY_DIR = DATA_DIR / "derived" / "replay"
+DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+DUBAI = ZoneInfo("Asia/Dubai")
+
+poller: LivePoller | None = None
+
+
+def meta() -> dict:
+    return json.loads((BUNDLE_DIR / "meta.json").read_text())
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    global poller
+    if os.environ.get("LIVE_POLLING", "1") == "1":
+        poller = LivePoller()
+        poller.start()
+    yield
+    if poller:
+        poller.stop.set()
+
+
+app = FastAPI(title="DXB arrival congestion (experimental student project)", lifespan=lifespan)
+
+
+@app.get("/api/meta")
+def api_meta() -> dict:
+    m = meta()
+    days = sorted(p.name.removesuffix(".json.gz") for p in REPLAY_DIR.glob("*.json.gz"))
+    return {
+        "model": {k: m[k] for k in ("run_id", "train_range", "test_range", "test", "degradation",
+                                    "min_coverage_for_model")},
+        "replay_days": [d for d in days if not (m["train_range"][0] <= d <= m["train_range"][1])],
+        "center": airport_reference()["DXB"], "ring_radius_m": ASMA_RADIUS_KM * 1000,
+        "sectors": SECTORS["DXB"],
+        "runways": [r["ends"] for r in load_runways()["DXB"]["runways"]],
+        "live_delay_s": DELAY_S,
+    }
+
+
+@app.get("/api/replay/{day}")
+def api_replay(day: str) -> Response:
+    if not DAY_RE.match(day):
+        raise HTTPException(400, "day must be YYYY-MM-DD")
+    f = REPLAY_DIR / f"{day}.json.gz"
+    if not f.exists():
+        raise HTTPException(404, "no replay for this day")
+    return Response(f.read_bytes(), media_type="application/json",
+                    headers={"Content-Encoding": "gzip", "Cache-Control": "public, max-age=3600"})
+
+
+def coverage_estimate(m: dict) -> tuple[float | None, str | None]:
+    """Yesterday's measured coverage: DXB landings in the imported archive / typical full-coverage day."""
+    typical_day = sum(m["typical_hourly"].values())
+    today = datetime.now(timezone.utc).date()
+    for back in range(1, 4):
+        d = (today - timedelta(days=back)).isoformat()
+        f = DATA_DIR / "adsblol" / "manifest" / f"{d}.json"
+        if f.exists():
+            landings = json.loads(f.read_text())["events"].get("DXB_landings", 0)
+            return min(1.0, landings / typical_day), d
+    return None, None
+
+
+@app.get("/api/live")
+def api_live() -> dict:
+    m = meta()
+    snap = poller.delayed() if poller else None
+    cov, cov_day = coverage_estimate(m)
+    hour = datetime.now(DUBAI).hour
+    baseline = m["hour_mean_min"].get(str(hour), m["train_mean_min"])
+    return {
+        "snapshot_t": snap[0] if snap else None, "dots": snap[1] if snap else [],
+        "delay_s": DELAY_S, "poll_s": poller.poll_s if poller else None,
+        "last_error": poller.last_error if poller else "live polling disabled",
+        "coverage": cov, "coverage_day": cov_day,
+        "model_usable": cov is not None and cov >= m["min_coverage_for_model"],
+        "baseline_min": round(baseline, 1), "hour": hour,
+    }
+
+
+app.mount("/", StaticFiles(directory=str(resources.files("airspace") / "web"), html=True), name="web")

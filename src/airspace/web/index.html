@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DXB Arrival Congestion</title>
+  <meta name="description" content="Experimental student project: model estimates of additional arrival time at Dubai International (DXB) from public ADS-B data.">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="disclaimer" role="note">
+    Experimental student project. Numbers are model estimates, <strong>not</strong> official information from
+    Dubai Airports, GCAA or any airline, and must not be used for operational or travel decisions.
+  </div>
+  <main class="layout">
+    <div id="map" aria-label="Map of the airspace around Dubai International"></div>
+    <aside class="panel">
+      <div class="tabs" role="tablist">
+        <button role="tab" id="tab-replay" aria-selected="true">Replay</button>
+        <button role="tab" id="tab-live" aria-selected="false">Live</button>
+      </div>
+
+      <section id="replay-controls">
+        <label class="row">Day
+          <select id="day"></select>
+        </label>
+        <div class="row">
+          <button id="play" class="primary">Play</button>
+          <div class="speed" role="group" aria-label="Playback speed">
+            <button data-speed="60" class="active">1 min/s</button>
+            <button data-speed="300">5 min/s</button>
+            <button data-speed="900">15 min/s</button>
+          </div>
+        </div>
+        <input id="slider" type="range" min="0" max="2879" value="0" aria-label="Time of day">
+        <div id="clock" class="clock">--:--</div>
+      </section>
+
+      <section class="headline">
+        <div class="label" id="headline-label">Predicted extra arrival time</div>
+        <div class="big"><span id="headline">–</span><span class="unit"> min</span></div>
+        <div class="sub" id="headline-sub"></div>
+      </section>
+
+      <section id="sectors-box">
+        <div class="label">By entry sector (aircraft inside the 40 NM ring)</div>
+        <ul id="sectors" class="sectors"></ul>
+      </section>
+
+      <section id="coverage-box" class="note" hidden></section>
+
+      <section class="legend">
+        <div class="label">Dots: anonymous airline aircraft, coloured by predicted extra minutes</div>
+        <div class="scale">
+          <span><i style="background:var(--c0)"></i>&lt;2</span>
+          <span><i style="background:var(--c1)"></i>2–5</span>
+          <span><i style="background:var(--c2)"></i>5–10</span>
+          <span><i style="background:var(--c3)"></i>≥10</span>
+          <span><i style="background:var(--cn)"></i>no prediction</span>
+        </div>
+      </section>
+
+      <details class="about">
+        <summary>What is this?</summary>
+        <p>For each arriving flight, the model predicts its <em>additional ASMA time</em> at the moment it enters
+          a 40 NM circle around DXB: minutes spent in the terminal airspace beyond an unimpeded reference
+          (ICAO GANP KPI08, computed following EUROCONTROL's Additional ASMA time methodology, Ed. 01.00, 2023,
+          adapted for ADS-B data and a 24/7 airport).</p>
+        <p id="model-card"></p>
+        <p>Live mode shows positions delayed by <span id="delay">5</span> minutes and no identifiers.
+          When the public receiver network sees too little of the traffic, live mode shows the time-of-day
+          average instead of model predictions.</p>
+      </details>
+
+      <footer class="attribution">
+        Flight data: <a href="https://www.adsb.lol" target="_blank" rel="noopener">adsb.lol</a> (ODbL 1.0).
+        Runways and map: © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>.
+      </footer>
+    </aside>
+  </main>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

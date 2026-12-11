@@ -57,6 +57,7 @@ def main() -> None:
     ap.add_argument("--val-frac", type=float, default=0.15)
     ap.add_argument("--test-frac", type=float, default=0.2)
     ap.add_argument("--seeds", type=int, default=3)
+    ap.add_argument("--bundle-dir", default="data/models/latest")
     args = ap.parse_args()
     data_dir = Path(args.data_dir)
 
@@ -118,6 +119,23 @@ def main() -> None:
         imp = pd.Series(model.feature_importances_, index=F.FEATURES).sort_values(ascending=False)
         mlflow.log_dict(imp.round(4).to_dict(), "feature_importance.json")
         mlflow.xgboost.log_model(model, name="model", input_example=te[F.FEATURES].head(5))
+
+        # serving bundle: everything the API needs to reproduce features + predictions
+        run_id = mlflow.active_run().info.run_id
+        bundle = Path(args.bundle_dir)
+        bundle.mkdir(parents=True, exist_ok=True)
+        model.save_model(bundle / "model.json")
+        (bundle / "meta.json").write_text(json.dumps({
+            "run_id": run_id, "features": F.FEATURES,
+            "references_s": {k: float(v) for k, v in ref.items()},
+            "typical_hourly": {int(k): float(v) for k, v in typical.items()},
+            "hour_mean_min": {int(k): float(v) for k, v in hour_mean.items()},
+            "train_mean_min": train_mean,
+            "train_range": [train_days[0], train_days[-1]], "test_range": [test_days[0], test_days[-1]],
+            "test": res["test"], "degradation": {str(p): m for p, m in degr.items()},
+            "min_coverage_for_model": 0.5,  # from the degradation experiment: below ~50% use the hour mean
+        }, indent=1))
+        mlflow.log_artifacts(str(bundle), "bundle")
 
     print(f"days: train {len(train_days)} ({train_days[0]}..{train_days[-1]}), val {len(val_days)}, "
           f"test {len(test_days)} ({test_days[0]}..{test_days[-1]})")
