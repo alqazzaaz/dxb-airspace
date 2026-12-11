@@ -9,6 +9,7 @@
 
 import logging
 import os
+import secrets
 import threading
 import time
 from collections import deque
@@ -37,6 +38,8 @@ class LivePoller:
         self.filter = airline_filter or AirlineFilter()
         self.snapshots: deque[tuple[float, list[list[float]]]] = deque(maxlen=60)
         self.last_error: str | None = None
+        self._anon: dict[str, int] = {}
+        self._anon_day: str | None = None
         self.stop = threading.Event()
         self._thread: threading.Thread | None = None
 
@@ -46,6 +49,9 @@ class LivePoller:
             raise RateLimited(int(r.headers.get("Retry-After", "600")))
         r.raise_for_status()
         now = time.time()
+        day = time.strftime("%Y-%m-%d", time.gmtime(now))
+        if day != self._anon_day:  # fresh random ids every UTC day
+            self._anon, self._anon_day = {}, day
         dots = []
         for ac in r.json().get("ac", []):
             if ac.get("lat") is None or ac.get("alt_baro") == "ground":
@@ -54,14 +60,19 @@ class LivePoller:
                 continue
             keep, _ = self.filter.classify((ac.get("flight") or "").strip())
             if keep:
-                dots.append([round(ac["lat"], 3), round(ac["lon"], 3)])
+                # random id (kept in memory only) so the map can glide a plane between snapshots
+                aid = self._anon.setdefault(ac.get("hex", ""), secrets.randbelow(10**9))
+                track = ac.get("track")
+                dots.append([aid, round(ac["lat"], 3), round(ac["lon"], 3),
+                             None if track is None else int(round(track))])
         self.snapshots.append((now, dots))
         self.last_error = None
 
-    def delayed(self, now: float | None = None) -> tuple[float, list[list[float]]] | None:
+    def delayed(self, now: float | None = None) -> list[tuple[float, list]]:
+        """The last two snapshots that are at least DELAY_S old (older first), so the map can
+        animate from one to the other while staying >= DELAY_S behind real time."""
         cutoff = (now or time.time()) - DELAY_S
-        older = [s for s in self.snapshots if s[0] <= cutoff]
-        return older[-1] if older else None
+        return [s for s in self.snapshots if s[0] <= cutoff][-2:]
 
     def run(self) -> None:
         while not self.stop.is_set():

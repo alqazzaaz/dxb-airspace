@@ -94,12 +94,13 @@ def coverage_estimate(m: dict) -> tuple[float | None, str | None]:
 @app.get("/api/live")
 def api_live() -> dict:
     m = meta()
-    snap = poller.delayed() if poller else None
+    snaps = poller.delayed() if poller else []
     cov, cov_day = coverage_estimate(m)
     hour = datetime.now(DUBAI).hour
     baseline = m["hour_mean_min"].get(str(hour), m["train_mean_min"])
     return {
-        "snapshot_t": snap[0] if snap else None, "dots": snap[1] if snap else [],
+        # [{t, dots: [[anon id, lat, lon, track]]}], older first, each >= delay_s old
+        "snapshots": [{"t": t, "dots": d} for t, d in snaps],
         "delay_s": DELAY_S, "poll_s": poller.poll_s if poller else None,
         "last_error": poller.last_error if poller else "live polling disabled",
         "coverage": cov, "coverage_day": cov_day,

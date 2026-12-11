@@ -61,15 +61,25 @@ def build_replay(data_dir: Path, day: str, bundle: B.Bundle) -> dict:
     m["pred_active"] = np.where(active, m.pred, np.nan)
     p = m.sort_values("pred_active").groupby(["hex", "frame"]).head(1)  # one row per aircraft/frame
 
+    # Anonymous per-day ids so the browser can glide each plane between frames. Random, reassigned
+    # for every replay file, not derived from the aircraft address: they identify nothing outside
+    # this file. The real addresses never leave this function.
+    rng = np.random.default_rng()
+    hexes = p.hex.unique()
+    anon = dict(zip(hexes, rng.permutation(len(hexes)) + 1))
+    p["aid"] = p.hex.map(anon)
+
     frames = []
     by_frame = {f: g for f, g in p.groupby("frame")}
     entry, land, pred, sector = X.entry_t.to_numpy(), X.landing_t.to_numpy(), X.pred.to_numpy(), X.sector.to_numpy()
     actual = X.add_min.to_numpy()
     for f in range(int(day0) + STEP_S, int(day0) + 86400 + 1, STEP_S):
         g = by_frame.get(f)
+        # [anon id, lat, lon, track deg, predicted extra min or null]
         dots = [] if g is None else [
-            [round(a, 4), round(b, 4), None if np.isnan(c) else round(float(c), 1)]
-            for a, b, c in zip(g.lat, g.lon, g.pred_active)]
+            [int(i), round(a, 4), round(b, 4), None if np.isnan(tr) else int(round(tr)),
+             None if np.isnan(c) else round(float(c), 1)]
+            for i, a, b, tr, c in zip(g.aid, g.lat, g.lon, g.track_deg.astype(float), g.pred_active)]
         in_ring = (entry <= f) & (land > f)
         sectors = {s: round(float(pred[in_ring & (sector == s)].mean()), 1)
                    for s in ("NNE", "ESE", "WSW", "WNW") if (in_ring & (sector == s)).any()}
