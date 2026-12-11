@@ -38,6 +38,19 @@ def day_coverage(data_dir: Path) -> pd.Series:
     return pd.Series(rows).sort_index()
 
 
+def min_coverage_for_model(degr: dict) -> float:
+    """Lowest coverage level from which upwards the model beats BOTH persistence and the hour mean
+    in the degradation experiment (below it, serving should fall back to the baseline)."""
+    ok = 1.0
+    for p in sorted(degr, key=float, reverse=True):
+        m = degr[p]
+        if m["mae_model"] < min(m["mae_persistence"], m["mae_hour_mean"]):
+            ok = float(p)
+        else:
+            break
+    return ok
+
+
 def evaluate(X: pd.DataFrame, model, hour_mean: pd.Series, train_mean: float) -> dict:
     y = X.add_min
     return {
@@ -133,7 +146,7 @@ def main() -> None:
             "train_mean_min": train_mean,
             "train_range": [train_days[0], train_days[-1]], "test_range": [test_days[0], test_days[-1]],
             "test": res["test"], "degradation": {str(p): m for p, m in degr.items()},
-            "min_coverage_for_model": 0.5,  # from the degradation experiment: below ~50% use the hour mean
+            "min_coverage_for_model": min_coverage_for_model(degr),
         }, indent=1))
         mlflow.log_artifacts(str(bundle), "bundle")
 

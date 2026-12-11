@@ -6,8 +6,18 @@ const $ = id => document.getElementById(id);
 const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
 const RAMP = ["--r0", "--r1", "--r2", "--r3"].map(css);
 const NONE = css("--none"), BG = css("--bg"), AMBER = css("--amber"), CYAN = css("--cyan");
+const RING = css("--ring") || "#3d4c5c", RING2 = css("--ring-2") || "#25313d", RUNWAY = css("--runway") || "#c9d2da";
+const SWEEP = css("--sweep-rgb") || "42,159,208";
+// aircraft symbology, user toggle: "plane" silhouettes or "radar" symbols (history dots, speed vector,
+// data block with the predicted extra minutes only)
+let SYMBOL = localStorage.getItem("symbology") === "radar" ? "radar" : "plane";
+const SWEEP_ON = true, LABEL = css("--text"), RIPPLE = AMBER, MONO = css("--mono");
 const REDUCED = matchMedia("(prefers-reduced-motion: reduce)").matches;
-const colorFor = m => m == null ? NONE : m < 2 ? RAMP[0] : m < 5 ? RAMP[1] : m < 10 ? RAMP[2] : RAMP[3];
+// One scale everywhere (aircraft, sectors, status, warning): cut-offs = P50/P75/P90 of half-hour averages
+// in the training period, delivered by /api/meta.
+let CUTS = [4.6, 7.2, 10.8], LEVELS = ["Normal", "Elevated", "Heavy", "Severe"];
+const levelOf = m => m == null ? null : CUTS.filter(c => m >= c).length;
+const colorFor = m => m == null ? NONE : RAMP[levelOf(m)];
 const fmt = v => v == null ? "–" : v.toFixed(1);
 const dubai = (t, opts) => new Date(t * 1000).toLocaleString("en-GB", { timeZone: "Asia/Dubai", ...opts });
 const hhmm = t => dubai(t, { hour: "2-digit", minute: "2-digit" });
@@ -51,9 +61,9 @@ function destination([lat, lon], bearingDeg, distM) {
 
 const sectorArcs = {};
 function drawGeometry() {
-  L.circle(meta.center, { radius: meta.ring_radius_m / 2, color: "#25313d", weight: 1, fill: false, interactive: false }).addTo(map);
-  L.circle(meta.center, { radius: meta.ring_radius_m, color: "#3d4c5c", weight: 1, dashArray: "2 6", fill: false, interactive: false }).addTo(map);
-  for (const ends of meta.runways) L.polyline(Object.values(ends), { color: "#c9d2da", weight: 3, interactive: false }).addTo(map);
+  L.circle(meta.center, { radius: meta.ring_radius_m / 2, color: RING2, weight: 1, fill: false, interactive: false }).addTo(map);
+  L.circle(meta.center, { radius: meta.ring_radius_m, color: RING, weight: 1, dashArray: "2 6", fill: false, interactive: false }).addTo(map);
+  for (const ends of meta.runways) L.polyline(Object.values(ends), { color: RUNWAY, weight: 3, interactive: false }).addTo(map);
   for (const [name, [lo, hi]] of Object.entries(meta.sectors)) {
     const pts = [];
     for (let b = lo; b <= hi; b += 2) pts.push(destination(meta.center, b, meta.ring_radius_m));
@@ -120,13 +130,13 @@ function drawSweep(now) {
   const a = (now / 6000 % 1) * Math.PI * 2 - Math.PI / 2;
   if (ctx.createConicGradient) {
     const g = ctx.createConicGradient(a, c.x, c.y);
-    g.addColorStop(0, "rgba(42,159,208,0)");
-    g.addColorStop(.86, "rgba(42,159,208,0)");
-    g.addColorStop(1, "rgba(42,159,208,.13)");
+    g.addColorStop(0, `rgba(${SWEEP},0)`);
+    g.addColorStop(.86, `rgba(${SWEEP},0)`);
+    g.addColorStop(1, `rgba(${SWEEP},.13)`);
     ctx.fillStyle = g;
     ctx.beginPath(); ctx.arc(c.x, c.y, R, 0, Math.PI * 2); ctx.fill();
   }
-  ctx.strokeStyle = "rgba(42,159,208,.35)"; ctx.lineWidth = 1;
+  ctx.strokeStyle = `rgba(${SWEEP},.35)`; ctx.lineWidth = 1;
   ctx.beginPath(); ctx.moveTo(c.x, c.y); ctx.lineTo(c.x + R * Math.cos(a), c.y + R * Math.sin(a)); ctx.stroke();
 }
 
@@ -134,11 +144,16 @@ function drawPlanes(sc) {
   const z = map.getZoom(), s = Math.max(.55, Math.min(1.1, .78 + (z - 8) * .13));
   const planes = sc.planes.slice().sort((p, q) => (p.pred ?? -1) - (q.pred ?? -1)); // highest prediction on top
   drawn = [];
+  const hist = p => {
+    const pts = [];
+    for (const m of sc.history) { const d = m.get(p.id); if (d) pts.push(map.latLngToContainerPoint([d[1], d[2]])); }
+    return pts;
+  };
+  if (SYMBOL === "radar") return drawRadar(planes, hist);
   // trails
   ctx.lineWidth = 1.2; ctx.lineJoin = "round";
   for (const p of planes) {
-    const pts = [];
-    for (const m of sc.history) { const d = m.get(p.id); if (d) pts.push(map.latLngToContainerPoint([d[1], d[2]])); }
+    const pts = hist(p);
     if (pts.length < 2) continue;
     pts.push(map.latLngToContainerPoint([p.lat, p.lon]));
     ctx.globalAlpha = .3 * p.alpha; ctx.strokeStyle = colorFor(p.pred);
@@ -159,12 +174,38 @@ function drawPlanes(sc) {
   ctx.globalAlpha = 1;
 }
 
+// Radar-display symbology: history dots, position symbol, speed vector, data block (predicted extra min only).
+function drawRadar(planes, hist) {
+  ctx.font = `11px ${MONO}`; ctx.textBaseline = "middle";
+  for (const p of planes) {
+    const q = map.latLngToContainerPoint([p.lat, p.lon]);
+    if (q.x < -40 || q.y < -40 || q.x > W + 40 || q.y > H + 40) continue;
+    drawn.push({ x: q.x, y: q.y, p });
+    const col = colorFor(p.pred), pts = hist(p);
+    ctx.fillStyle = col;
+    pts.forEach((h, i) => { ctx.globalAlpha = p.alpha * (.15 + .5 * (i + 1) / pts.length); ctx.fillRect(h.x - 1, h.y - 1, 2, 2); });
+    ctx.globalAlpha = p.alpha; ctx.strokeStyle = col; ctx.lineWidth = 1.4;
+    const r = Math.PI * p.track / 180, vx = Math.sin(r), vy = -Math.cos(r);
+    ctx.beginPath(); ctx.moveTo(q.x + vx * 5, q.y + vy * 5); ctx.lineTo(q.x + vx * 18, q.y + vy * 18); ctx.stroke();
+    if (p.pred != null) {
+      ctx.strokeRect(q.x - 3.5, q.y - 3.5, 7, 7);
+      ctx.strokeStyle = LABEL; ctx.globalAlpha = p.alpha * .55; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(q.x + 5, q.y - 5); ctx.lineTo(q.x + 14, q.y - 14); ctx.stroke();
+      ctx.globalAlpha = p.alpha; ctx.fillStyle = LABEL;
+      ctx.fillText(`+${Math.round(p.pred)}`, q.x + 16, q.y - 16);
+    } else {
+      ctx.beginPath(); ctx.moveTo(q.x - 3, q.y); ctx.lineTo(q.x + 3, q.y); ctx.moveTo(q.x, q.y - 3); ctx.lineTo(q.x, q.y + 3); ctx.stroke();
+    }
+  }
+  ctx.globalAlpha = 1;
+}
+
 function drawRipples(now) {
   for (let i = ripples.length - 1; i >= 0; i--) {
     const r = ripples[i], e = (now - r.start) / 1400;
     if (e >= 1) { ripples.splice(i, 1); continue; }
     const q = map.latLngToContainerPoint(r.at), ease = 1 - Math.pow(1 - e, 3);
-    ctx.strokeStyle = AMBER; ctx.globalAlpha = .8 * (1 - e); ctx.lineWidth = 1.5;
+    ctx.strokeStyle = RIPPLE; ctx.globalAlpha = .8 * (1 - e); ctx.lineWidth = 1.5;
     ctx.beginPath(); ctx.arc(q.x, q.y, 5 + ease * 26, 0, Math.PI * 2); ctx.stroke();
   }
   ctx.globalAlpha = 1;
@@ -198,9 +239,12 @@ function tween(el, to, dec = 1) {
   el._raf = requestAnimationFrame(step);
 }
 
+const SECTOR_NAMES = { NNE: "North-east", ESE: "East", WSW: "South-west", WNW: "North-west" };
+const mins = v => `${v.toFixed(1)} min`;   // one decimal so text and level always agree
+
 function buildSectorList() {
   $("sectors").innerHTML = Object.keys(meta.sectors).map(n =>
-    `<li><span class="name">${n}</span><span class="bar"><i id="sb-${n}"></i></span><span class="val" id="sv-${n}">–</span></li>`).join("");
+    `<li><span class="name">${SECTOR_NAMES[n] ?? n} <small>${n}</small></span><span class="bar"><i id="sb-${n}"></i></span><span class="val" id="sv-${n}">–</span></li>`).join("");
 }
 
 function showSectors(values) {
@@ -208,18 +252,60 @@ function showSectors(values) {
     const v = values?.[n];
     sectorArcs[n].setStyle({ color: colorFor(v ?? null) });
     const bar = $(`sb-${n}`), val = $(`sv-${n}`);
-    bar.style.width = v == null ? "0%" : `${Math.min(100, Math.max(4, v / 20 * 100))}%`;
+    bar.style.width = v == null ? "0%" : `${Math.min(100, Math.max(4, v / (CUTS[2] * 1.8) * 100))}%`;
     bar.style.background = colorFor(v ?? null);
-    val.textContent = v == null ? "none" : `${fmt(v)} min`;
+    val.textContent = v == null ? "no arrivals" : `+${Math.round(v)} min`;
     val.classList.toggle("empty", v == null);
-    $(`sl-${n}`).textContent = v == null ? "–" : fmt(v);
+    $(`sl-${n}`).textContent = v == null ? "–" : `+${Math.round(v)}`;
   }
 }
 
-function showReplayFrame(f) {
-  tween($("headline"), f.pred_recent);
-  tween($("actual"), f.actual_recent);
-  $("inring").textContent = f.n_in_ring;
+function setLevel(textId, swatchId, m, emptyText = "–") {
+  const L = levelOf(m);
+  $(textId).textContent = L == null ? emptyText : LEVELS[L];
+  $(swatchId).style.background = L == null ? "transparent" : RAMP[L];
+  $(swatchId).style.borderColor = L == null ? css("--line-2") : RAMP[L];
+  return L;
+}
+
+const hourMean = t => {
+  const h = +dubai(t, { hour: "2-digit", hour12: false }) % 24;
+  return { h, v: meta.model.hour_mean_min[String(h)] ?? meta.model.train_mean_min };
+};
+
+function showReplayFrame(f, i) {
+  // ---- status now: mean prediction for the arrivals that entered the ring in the last 30 min
+  const L = setLevel("level-text", "level-swatch", f.now_pred, "Quiet");
+  let since = null, trend = "";
+  if (L != null) {
+    let j = i;
+    while (j > 0 && replay.levels[j - 1] === L) j--;
+    since = j > 0 ? replay.frames[j].t : null;
+    const before = replay.frames[i - 30]?.now_pred;      // 15 min earlier
+    if (before != null) trend = f.now_pred - before >= 1 ? "↑ rising" : f.now_pred - before <= -1 ? "↓ easing" : "→ steady";
+  }
+  $("trend").textContent = [since ? `since ${hhmm(since)}` : "", trend].filter(Boolean).join(" · ");
+  const hm = hourMean(f.t);
+  $("status-lead").textContent = f.now_pred == null
+    ? "No arrivals entered the area in the last 30 minutes."
+    : `Arrivals entering the Dubai area now are expected to need about ${mins(f.now_pred)} longer than an unimpeded approach.`;
+  $("status-sub").textContent = `Typical for ${String(hm.h).padStart(2, "0")}:00: about ${mins(hm.v)}. ` +
+    `${f.n_in_ring} arrival${f.n_in_ring === 1 ? "" : "s"} inside the 40 NM ring now.`;
+
+  // ---- early warning: forecast for arrivals entering in 30-60 min
+  const fc = f.fc?.["30"];
+  const FL = setLevel("fc-text", "fc-swatch", fc);
+  const win = `${hhmm(f.t + 1800)}–${hhmm(f.t + 3600)}`;
+  const change = L == null || FL == null ? "" : FL > L ? "Delays are expected to increase. " : FL < L ? "Delays are expected to ease. " : "Expected to stay at this level. ";
+  $("fc-lead").textContent = fc == null ? "–" : `${change}Arrivals entering between ${win}: about ${mins(fc)} extra.`;
+  $("outlook-card").classList.toggle("alert", !!f._warn);
+  $("outlook-label").textContent = f._warn ? "Early warning · Heavy delays expected" : "Early warning · next 30–60 min";
+
+  // ---- did it hold: the same flights, predicted at entry vs actual at landing
+  $("check-lead").textContent = f.check_n
+    ? `${f.check_n} flight${f.check_n === 1 ? "" : "s"} landed in the last 30 min. Predicted when they entered: ` +
+      `+${fmt(f.check_pred)} min on average. Actual: +${fmt(f.check_actual)} min.`
+    : "No landings in the last 30 minutes.";
   showSectors(f.sectors);
 }
 
@@ -238,9 +324,9 @@ function drawChart() {
   svg.innerHTML = "";
   if (!replay) return;
   const w = svg.clientWidth, h = svg.clientHeight, m = { l: 28, r: 74, t: 6, b: 16 };
-  const samples = replay.frames.filter((_, i) => i % 10 === 9).map(f => ({ t: f.t, p: f.pred_recent, a: f.actual_recent }));
+  const samples = replay.frames.filter((_, i) => i % 10 === 9).map(f => ({ t: f.t, p: f.now_pred, a: f.now_actual, warn: f._warn }));
   const t0 = replay.frames[0].t - replay.step_s, t1 = replay.frames[replay.frames.length - 1].t;
-  const vmax = Math.max(5, ...samples.flatMap(s => [s.p ?? 0, s.a ?? 0]));
+  const vmax = Math.max(5, CUTS[2], ...samples.flatMap(s => [s.p ?? 0, s.a ?? 0]));
   const stepY = vmax > 30 ? 20 : vmax > 15 ? 10 : 5, ymax = Math.ceil(vmax / stepY) * stepY;
   const x = t => m.l + (t - t0) / (t1 - t0) * (w - m.l - m.r);
   const y = v => h - m.b - v / ymax * (h - m.t - m.b);
@@ -260,6 +346,11 @@ function drawChart() {
     }
     return d;
   };
+  // "Heavy" starts at the P75 cut-off
+  el("line", { class: "heavy-line", x1: m.l, x2: w - m.r, y1: y(CUTS[1]), y2: y(CUTS[1]) }, svg);
+  el("text", { class: "heavy-label", x: m.l + 4, y: y(CUTS[1]) - 3 }, svg).textContent = "Heavy";
+  // early-warning markers: the 30-60 min forecast says Heavy+ while it is not Heavy yet (first frame of each run)
+  for (const t of replay.warnings) el("path", { class: "warn-mark", d: `M${x(t) - 4},${m.t}L${x(t) + 4},${m.t}L${x(t)},${m.t + 7}Z` }, svg);
   el("path", { class: "series s-act", d: path("a") }, svg);
   el("path", { class: "series s-pred", d: path("p") }, svg);
   // direct labels at the series ends, nudged apart if they collide
@@ -305,7 +396,8 @@ function chartHover(evt) {
   const tip = $("chart-tip");
   tip.hidden = false;
   tip.style.left = `${Math.min(Math.max(px + 14, 90), chart.w - 60)}px`;
-  tip.innerHTML = `<span class="t">${hhmm(s.t)}</span> &nbsp;Predicted ${fmt(s.p)} · Actual ${fmt(s.a)} min`;
+  tip.innerHTML = `<span class="t">${hhmm(s.t)}</span> &nbsp;Predicted ${fmt(s.p)} · Actual ${fmt(s.a)} min` +
+    (s.warn ? ` · <span class="w">warning active</span>` : "");
 }
 
 function chartLeave() {
@@ -336,11 +428,25 @@ async function loadReplay(day) {
   for (const b of document.querySelectorAll(".days button")) b.setAttribute("aria-checked", b.dataset.day === day);
   replay = await (await fetch(`api/replay/${day}`)).json();
   simT = replay.frames[0].t; lastFrame = -1; ripples.length = 0;
-  const s = replay.day_stats;
-  const rows = [["Model", s.mae_model], ["Time-of-day average", s.mae_hour_mean], ["“No extra time”", s.mae_zero]];
-  const best = Math.min(...rows.map(r => r[1]));
-  $("daystats").innerHTML = `${s.arrivals_predicted} arrivals predicted. Mean absolute error over the day:` +
-    `<div class="mae">${rows.map(([k, v]) => `<span>${k}</span><span class="${v === best ? "best" : ""}">${v.toFixed(2)} min</span>`).join("")}</div>`;
+  replay.levels = replay.frames.map(f => levelOf(f.now_pred));
+  // Early warning with hysteresis (no flicker around the cut-off): ON when the 30-60 min forecast reaches
+  // Heavy while it is not Heavy yet; OFF when the forecast drops 0.5 min below the cut-off or Heavy has arrived.
+  replay.warnings = [];
+  let on = false, lastMark = -Infinity;
+  replay.frames.forEach((f, i) => {
+    const fc = f.fc?.["30"], heavyNow = (replay.levels[i] ?? 0) >= 2;
+    const was = on;
+    if (!on && fc != null && fc >= CUTS[1] && !heavyNow) on = true;
+    else if (on && (fc == null || fc < CUTS[1] - 0.5 || heavyNow)) on = false;
+    f._warn = on;
+    // one marker per episode: a warning within 30 min of the previous marker continues that episode
+    if (on && !was && f.t - lastMark > 1800) { replay.warnings.push(f.t); lastMark = f.t; }
+  });
+  const s = replay.day_stats, fcd = replay.forecast_day?.["30"];
+  $("day-stats").innerHTML = `<b>This day (${day}).</b> ${s.arrivals_predicted} arrivals. Per-flight model error ` +
+    `${s.mae_model.toFixed(1)} min vs ${s.mae_hour_mean.toFixed(1)} for the typical value of the hour.` +
+    (fcd ? ` 30–60 min forecast error ${fcd.mae_model.toFixed(1)} min vs ${fcd.mae_hour_mean.toFixed(1)}.` : "") +
+    ` ${replay.warnings.length} early warning${replay.warnings.length === 1 ? "" : "s"} issued (markers on the timeline).`;
   if (mode === "replay") $("status-text").textContent = `Replay · ${dayLabel(day).dd} ${day.slice(0, 4)}`;
   drawChart();
 }
@@ -354,20 +460,26 @@ async function refreshLive() {
   const keep = [...live.snaps.keys()].sort((a, b) => a - b).slice(-6);
   for (const t of [...live.snaps.keys()]) if (!keep.includes(t)) live.snaps.delete(t);
 
-  $("headline-label").textContent = "Typical extra arrival time at this hour";
-  tween($("headline"), d.baseline_min);
-  $("headline-sub").textContent = `Time-of-day average from the training period, ${String(d.hour).padStart(2, "0")}:00 Dubai time.`;
+  $("status-label").textContent = "Typical delay at this hour";
+  const L = setLevel("level-text", "level-swatch", d.baseline_min);
+  $("trend").textContent = "";
+  $("status-lead").textContent = `At ${String(d.hour).padStart(2, "0")}:00 Dubai time, arrivals typically need about ` +
+    `${mins(d.baseline_min)} longer than an unimpeded approach.`;
+  $("status-sub").textContent = "This is the typical value from the training period, not a live prediction.";
+  setLevel("fc-text", "fc-swatch", null);
+  $("fc-lead").textContent = "Not available in live mode yet: the forecast needs live landing data, which is planned.";
+  $("outlook-card").classList.remove("alert");
+  $("outlook-label").textContent = "Early warning · next 30–60 min";
   const cov = d.coverage == null ? "unknown" : `${Math.round(d.coverage * 100)}%`;
-  $("actual").textContent = cov;
   const card = $("coverage-card");
   card.hidden = false;
   card.classList.toggle("warn", !d.model_usable);
   card.textContent = d.model_usable
-    ? `The public receiver network saw about ${cov} of DXB arrivals yesterday (${d.coverage_day}). Live model predictions are planned; until then this is the time-of-day average.`
+    ? `The public receiver network saw about ${cov} of DXB arrivals yesterday (${d.coverage_day}). Live model predictions are planned; until then this is the typical value for the hour.`
     : `The public receiver network saw only about ${cov} of DXB arrivals yesterday (${d.coverage_day ?? "n/a"}). ` +
-      `Below ${Math.round(meta.model.min_coverage_for_model * 100)}% the model is not reliable, so live mode shows the time-of-day average. ` +
+      `Below ${Math.round(meta.model.min_coverage_for_model * 100)}% the model was not better than simple baselines in testing, so live mode shows the typical value for the hour. ` +
       `The map shows only the aircraft the network can see.` + (d.last_error ? ` Last poll: ${d.last_error}.` : "");
-  if (!d.snapshots.length) $("headline-sub").textContent += " Waiting for the first delayed snapshot…";
+  if (!d.snapshots.length) $("status-sub").textContent += " Waiting for the first delayed aircraft snapshot…";
 }
 
 function setMode(m) {
@@ -377,22 +489,17 @@ function setMode(m) {
   $("tab-live").setAttribute("aria-selected", m === "live");
   $("status").className = `status ${m}`;
   $("timeline").classList.toggle("live", m === "live");
-  $("sectors-card").hidden = $("day-card").hidden = m === "live";
-  document.querySelector("#split .k").textContent = m === "live" ? "Network coverage, yesterday" : "Actual, landed last 30 min";
-  document.querySelectorAll("#split .k")[1].textContent = m === "live" ? "Visible aircraft in the ring" : "Arrivals in the 40 NM ring";
+  $("sectors-card").hidden = $("day-card").hidden = $("check-card").hidden = m === "live";
   clearInterval(live.timer);
   ripples.length = 0;
   if (m === "live") {
     $("status-text").textContent = `Live · ≥ ${meta.live_delay_s / 60} min delay`;
     showSectors(null);
-    $("actual")._v = null;
     refreshLive();
     live.timer = setInterval(refreshLive, 30000);
   } else {
-    $("headline-label").textContent = "Predicted extra arrival time";
-    $("headline-sub").textContent = "Mean prediction for flights that entered the ring in the last 30 min.";
+    $("status-label").textContent = "Arrival delay status";
     $("coverage-card").hidden = true;
-    $("actual")._v = null;
     if (replay) { $("status-text").textContent = `Replay · ${dayLabel(replay.day).dd} ${replay.day.slice(0, 4)}`; lastFrame = -1; }
   }
 }
@@ -405,7 +512,7 @@ map.on("mousemove", e => {
   if (!best) { tip.hidden = true; return; }
   tip.hidden = false;
   tip.style.left = `${best.x}px`; tip.style.top = `${best.y}px`;
-  tip.textContent = best.p.pred != null ? `Predicted +${fmt(best.p.pred)} min`
+  tip.textContent = best.p.pred != null ? `Predicted +${fmt(best.p.pred)} min (${LEVELS[levelOf(best.p.pred)]})`
     : mode === "live" ? "Airline aircraft" : "No prediction (outside the ring or not arriving)";
 });
 map.on("mouseout", () => { $("plane-tip").hidden = true; });
@@ -417,7 +524,7 @@ function loop(now) {
   lastNow = now;
   ctx.clearRect(0, 0, W, H);
   if (meta) {
-    if (!REDUCED) drawSweep(now);
+    if (!REDUCED && SWEEP_ON) drawSweep(now);
     let sc = null;
     if (mode === "replay" && replay) {
       if (playing) {
@@ -429,20 +536,11 @@ function loop(now) {
       if (sc.frame !== lastFrame) {
         if (playing) spawnRipples(lastFrame, sc.frame, now);
         lastFrame = sc.frame;
-        showReplayFrame(replay.frames[sc.frame]);
+        showReplayFrame(replay.frames[sc.frame], sc.frame);
       }
       updatePlayhead();
     } else if (mode === "live") {
       sc = liveScene();
-      if (sc) {
-        const c = map.latLngToContainerPoint(meta.center);
-        const R = map.latLngToContainerPoint(destination(meta.center, 90, meta.ring_radius_m)).x - c.x;
-        const inRing = sc.planes.filter(p => {
-          const q = map.latLngToContainerPoint([p.lat, p.lon]);
-          return (q.x - c.x) ** 2 + (q.y - c.y) ** 2 <= R * R;
-        }).length;
-        $("inring").textContent = inRing;
-      }
     }
     if (sc) {
       drawPlanes(sc);
@@ -460,13 +558,23 @@ function loop(now) {
   drawGeometry();
   buildSectorList();
   $("delay").textContent = meta.live_delay_s / 60;
-  const t = meta.model.test;
-  $("model-card").textContent =
-    `Model trained on ${meta.model.train_range[0]} to ${meta.model.train_range[1]}. ` +
-    `On the held-out test period (${meta.model.test_range[0]} to ${meta.model.test_range[1]}) its mean absolute error was ` +
-    `${t.mae_model.toFixed(2)} min, vs ${t.mae_hour_mean.toFixed(2)} for the time-of-day average and ` +
-    `${t.mae_zero.toFixed(2)} for predicting no extra time.`;
-  $("headline-sub").textContent = "Mean prediction for flights that entered the ring in the last 30 min.";
+  CUTS = meta.thresholds_min; LEVELS = meta.levels;
+  const c = CUTS.map(v => v.toFixed(1));
+  $("ramp").innerHTML = LEVELS.map((n, i) =>
+    `<span><i style="--c:${RAMP[i]}"></i>${n} <em>${i === 0 ? `&lt; ${c[0]}` : i === 3 ? `≥ ${c[2]}` : `${c[i - 1]}–${c[i]}`}</em></span>`).join("") +
+    `<span><i style="--c:${NONE}"></i>no prediction</span>`;
+  $("levels-text").textContent = `The cut-offs are the 50th, 75th and 90th percentiles of half-hour averages in the ` +
+    `training period (${meta.model.train_range[0]} to ${meta.model.train_range[1]}): Normal below ${c[0]} min, Elevated ` +
+    `${c[0]}–${c[1]}, Heavy ${c[1]}–${c[2]}, Severe from ${c[2]}. "Heavy" therefore means worse than 75% of half-hours in training.`;
+  const t = meta.model.test, fc = meta.forecast, wm = fc.warn.model, wh = fc.warn.hour_mean;
+  $("model-card").innerHTML =
+    `<b>How good it is</b> (held-out test days ${meta.model.test_range[0]} to ${meta.model.test_range[1]}, never used for training). ` +
+    `Per-flight prediction: average error ${t.mae_model.toFixed(1)} min, vs ${t.mae_hour_mean.toFixed(1)} for the typical value of the hour ` +
+    `and ${t.mae_persistence.toFixed(1)} for "same as the last hour". 30–60 min forecast: ${fc.mae_model.toFixed(1)} min vs ` +
+    `${fc.mae_hour_mean.toFixed(1)} for the typical value. As a warning for Heavy or worse: ${Math.round(wm.precision * 100)}% of its ` +
+    `warnings were right and it caught ${Math.round(wm.recall * 100)}% of Heavy periods (the typical-value rule: ` +
+    `${Math.round(wh.precision * 100)}% / ${Math.round(wh.recall * 100)}%). A modest gain: without flight schedules it only sees ` +
+    `traffic once it is close to Dubai.`;
 
   $("days").innerHTML = meta.replay_days.map(d => {
     const { dw, dd } = dayLabel(d);
@@ -481,6 +589,10 @@ function loop(now) {
     speed = +b.dataset.speed;
     document.querySelectorAll(".speed button").forEach(x => x.classList.toggle("active", x === b));
   });
+  const syms = document.querySelectorAll(".symbology button");
+  const setSym = v => { SYMBOL = v; localStorage.setItem("symbology", v); syms.forEach(b => b.setAttribute("aria-checked", b.dataset.sym === v)); };
+  syms.forEach(b => b.onclick = () => setSym(b.dataset.sym));
+  setSym(SYMBOL);
   $("tab-replay").onclick = () => setMode("replay");
   $("tab-live").onclick = () => setMode("live");
 

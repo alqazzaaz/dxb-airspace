@@ -27,6 +27,7 @@ from airspace.live import DELAY_S, LivePoller
 
 DATA_DIR = Path(os.environ.get("DATA_DIR", "data"))
 BUNDLE_DIR = Path(os.environ.get("BUNDLE_DIR", DATA_DIR / "models" / "latest"))
+FORECAST_DIR = Path(os.environ.get("FORECAST_DIR", DATA_DIR / "models" / "forecast"))
 REPLAY_DIR = DATA_DIR / "derived" / "replay"
 DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 DUBAI = ZoneInfo("Asia/Dubai")
@@ -55,10 +56,17 @@ app = FastAPI(title="DXB arrival congestion (experimental student project)", lif
 @app.get("/api/meta")
 def api_meta() -> dict:
     m = meta()
+    fc = json.loads((FORECAST_DIR / "meta.json").read_text())
+    h30 = fc["horizons"]["30"]
     days = sorted(p.name.removesuffix(".json.gz") for p in REPLAY_DIR.glob("*.json.gz"))
     return {
         "model": {k: m[k] for k in ("run_id", "train_range", "test_range", "test", "degradation",
-                                    "min_coverage_for_model")},
+                                    "min_coverage_for_model", "hour_mean_min", "train_mean_min")},
+        "levels": fc["levels"], "thresholds_min": [fc["thresholds_min"][k] for k in ("p50", "p75", "p90")],
+        "forecast": {"run_id": fc["run_id"], "test_range": fc["test_range"],
+                     "mae_model": h30["test"]["mae_model"], "mae_hour_mean": h30["test"]["mae_hour_mean"],
+                     "mae_persistence": h30["test"]["mae_persistence"],
+                     "warn": {k: h30["test"]["warn_heavy"][k] for k in ("model", "hour_mean")}},
         "replay_days": [d for d in days if not (m["train_range"][0] <= d <= m["train_range"][1])],
         "center": airport_reference()["DXB"], "ring_radius_m": ASMA_RADIUS_KM * 1000,
         "sectors": SECTORS["DXB"],

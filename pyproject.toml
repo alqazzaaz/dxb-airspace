@@ -27,7 +27,7 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 "airspace.data" = ["*.csv", "*.json"]
-"airspace" = ["web/*.html", "web/*.js", "web/*.css"]
+"airspace" = ["web/*.html", "web/*.js", "web/*.css", "web/fonts/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

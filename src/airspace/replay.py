@@ -20,6 +20,7 @@ import pyarrow.parquet as pq
 
 from airspace import bundle as B
 from airspace import features as F
+from airspace import forecast as FC
 from airspace.labels import airport_reference, arrivals_from_points, dist_km
 
 STEP_S = 30
@@ -30,18 +31,21 @@ COLS = ["hex", "callsign", "t", "lat", "lon", "on_ground", "track_deg", "alt_bar
 
 def load_points(data_dir: Path, day: str) -> pd.DataFrame:
     parts = []
-    for d, keep in ((str(date.fromisoformat(day) - timedelta(days=1)), "tail"), (day, "all")):
+    d0 = date.fromisoformat(day)
+    day0 = pd.Timestamp(day, tz="UTC").timestamp()
+    # 3 h before (features at early frames) and 3 h after (forecast targets of late frames)
+    for d, keep in ((str(d0 - timedelta(days=1)), "tail"), (day, "all"), (str(d0 + timedelta(days=1)), "head")):
         f = data_dir / "adsblol" / "traces" / f"date={d}" / "part-0.parquet"
         if f.exists():
             p = pq.read_table(f, columns=COLS).to_pandas()
-            day0 = pd.Timestamp(day, tz="UTC").timestamp()
-            parts.append(p[p.t >= day0 - 3 * 3600] if keep == "tail" else p)
+            parts.append(p[p.t >= day0 - 3 * 3600] if keep == "tail"
+                         else p[p.t < day0 + 86400 + 3 * 3600] if keep == "head" else p)
     if not parts:
         raise SystemExit(f"no imported data for {day}")
     return pd.concat(parts, ignore_index=True)
 
 
-def build_replay(data_dir: Path, day: str, bundle: B.Bundle) -> dict:
+def build_replay(data_dir: Path, day: str, bundle: B.Bundle, fb: B.ForecastBundle) -> dict:
     day0 = pd.Timestamp(day, tz="UTC").timestamp()
     pts = load_points(data_dir, day)
     arr = F.add_combo(arrivals_from_points(pts)).sort_values("landing_t").reset_index(drop=True)
@@ -69,11 +73,27 @@ def build_replay(data_dir: Path, day: str, bundle: B.Bundle) -> dict:
     anon = dict(zip(hexes, rng.permutation(len(hexes)) + 1))
     p["aid"] = p.hex.map(anon)
 
+    # forecast (early warning) at every frame, from what is known at that moment
+    frame_t = np.arange(int(day0) + STEP_S, int(day0) + 86400 + 1, STEP_S)
+    st = FC.State(arr, pd.Series(fb.meta["references_s"], dtype=float))
+    typical_fc = pd.Series({int(k): v for k, v in fb.meta["typical_hourly"].items()}).sort_index()
+    fc = fb.predict(st.features(frame_t, typical_fc))
+    fc_day = {}
+    for h, pr in fc.items():   # honest per-day score at the 15-min issue times where the target exists
+        y, _ = st.target(frame_t, h)
+        ok = np.isfinite(y) & (np.arange(len(frame_t)) % 30 == 29)
+        wh = pd.to_datetime(frame_t[ok] + h * 60, unit="s", utc=True).tz_convert("Asia/Dubai").hour
+        hm = fb.meta["horizons"][str(h)]
+        base = np.array([hm["hour_mean_min"].get(str(x), hm["train_mean_min"]) for x in wh])
+        fc_day[str(h)] = {"mae_model": round(float(np.mean(np.abs(y[ok] - pr[ok]))), 2),
+                          "mae_hour_mean": round(float(np.mean(np.abs(y[ok] - base))), 2), "n": int(ok.sum())}
+
     frames = []
     by_frame = {f: g for f, g in p.groupby("frame")}
     entry, land, pred, sector = X.entry_t.to_numpy(), X.landing_t.to_numpy(), X.pred.to_numpy(), X.sector.to_numpy()
     actual = X.add_min.to_numpy()
-    for f in range(int(day0) + STEP_S, int(day0) + 86400 + 1, STEP_S):
+    for fi, f in enumerate(frame_t):
+        f = int(f)
         g = by_frame.get(f)
         # [anon id, lat, lon, track deg, predicted extra min or null]
         dots = [] if g is None else [
@@ -85,10 +105,19 @@ def build_replay(data_dir: Path, day: str, bundle: B.Bundle) -> dict:
                    for s in ("NNE", "ESE", "WSW", "WNW") if (in_ring & (sector == s)).any()}
         new = (entry > f - RECENT_S) & (entry <= f)
         landed = (land > f - RECENT_S) & (land <= f)
+        r1 = lambda v: round(float(v), 1)
         frames.append({
             "t": f, "dots": dots, "sectors": sectors, "n_in_ring": int(in_ring.sum()),
-            "pred_recent": round(float(pred[new].mean()), 1) if new.any() else None,
-            "actual_recent": round(float(actual[landed].mean()), 1) if landed.any() else None,
+            # now: mean prediction for arrivals that entered the ring in the last 30 min (+ their actual,
+            # known only after they land: hindsight, used for the day chart only)
+            "now_pred": r1(pred[new].mean()) if new.any() else None,
+            "now_actual": r1(actual[new].mean()) if new.any() else None,
+            # did it hold: the SAME flights (landed in the last 30 min), predicted at entry vs actual
+            "check_pred": r1(pred[landed].mean()) if landed.any() else None,
+            "check_actual": r1(actual[landed].mean()) if landed.any() else None,
+            "check_n": int(landed.sum()),
+            # early warning: forecast mean for arrivals entering in [t+H, t+H+30 min)
+            "fc": {str(h): r1(max(0.0, pr[fi])) for h, pr in fc.items()},
         })
 
     hour = pd.to_datetime(X.entry_t, unit="s", utc=True).dt.tz_convert("Asia/Dubai").dt.hour
@@ -97,6 +126,8 @@ def build_replay(data_dir: Path, day: str, bundle: B.Bundle) -> dict:
     return {
         "day": day, "step_s": STEP_S, "model_run_id": bundle.meta["run_id"],
         "in_training_range": train_lo <= day <= train_hi,
+        "forecast_run_id": fb.meta["run_id"], "forecast_day": fc_day,
+        "thresholds_min": fb.thresholds,
         "day_stats": {
             "arrivals_predicted": int(len(X)),
             "mae_model": round(float(np.mean(np.abs(X.add_min - X.pred))), 2),
@@ -113,10 +144,11 @@ def main() -> None:
     ap.add_argument("day")
     ap.add_argument("--data-dir", default="data")
     ap.add_argument("--bundle", default="data/models/latest")
+    ap.add_argument("--forecast", default="data/models/forecast")
     ap.add_argument("--out", default="data/derived/replay")
     args = ap.parse_args()
     bundle = B.load(args.bundle)
-    rep = build_replay(Path(args.data_dir), args.day, bundle)
+    rep = build_replay(Path(args.data_dir), args.day, bundle, B.load_forecast(args.forecast))
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     f = out / f"{args.day}.json.gz"

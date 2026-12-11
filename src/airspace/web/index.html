@@ -32,53 +32,70 @@
     <div id="map" aria-label="Map of the airspace around Dubai International"></div>
     <canvas id="sky" aria-hidden="true"></canvas>
     <div id="plane-tip" class="plane-tip" hidden></div>
+    <div class="symbology" role="radiogroup" aria-label="Aircraft symbols">
+      <button role="radio" data-sym="plane" aria-checked="true">Aircraft</button>
+      <button role="radio" data-sym="radar" aria-checked="false">Radar</button>
+    </div>
 
     <aside class="panel" id="panel">
-      <section class="card reveal">
-        <div class="eyebrow" id="headline-label">Predicted extra arrival time</div>
-        <div class="readout"><span id="headline">–</span><span class="unit">min</span></div>
-        <p class="sub" id="headline-sub"></p>
-        <div class="split" id="split">
-          <div><span class="k">Actual, landed last 30 min</span><span class="v" id="actual">–</span></div>
-          <div><span class="k">Arrivals in the 40 NM ring</span><span class="v" id="inring">–</span></div>
+      <section class="card reveal status-card" id="status-card">
+        <div class="eyebrow" id="status-label">Arrival delay status</div>
+        <div class="level-row">
+          <span class="level" id="level"><i id="level-swatch"></i><span id="level-text">–</span></span>
+          <span class="trend" id="trend"></span>
         </div>
+        <p class="lead" id="status-lead"></p>
+        <p class="sub" id="status-sub"></p>
+      </section>
+
+      <section class="card reveal" id="outlook-card">
+        <div class="eyebrow" id="outlook-label">Early warning · next 30–60 min</div>
+        <div class="level-row small">
+          <span class="level" id="fc-level"><i id="fc-swatch"></i><span id="fc-text">–</span></span>
+        </div>
+        <p class="lead" id="fc-lead"></p>
       </section>
 
       <section class="card reveal" id="sectors-card">
-        <div class="eyebrow">By entry sector</div>
+        <div class="eyebrow">Where: by direction of arrival</div>
         <ul id="sectors" class="sectors"></ul>
+      </section>
+
+      <section class="card reveal" id="check-card">
+        <div class="eyebrow">Did the prediction hold?</div>
+        <p class="lead" id="check-lead">–</p>
       </section>
 
       <section class="card reveal" id="day-card">
         <div class="eyebrow">Replay day <span class="muted">(not used for training)</span></div>
         <div id="days" class="days" role="radiogroup" aria-label="Replay day"></div>
-        <div class="daystats" id="daystats"></div>
       </section>
 
       <section class="card note" id="coverage-card" hidden></section>
 
       <section class="card reveal legend">
-        <div class="eyebrow">Aircraft colour: predicted extra minutes</div>
-        <div class="ramp">
-          <span><i style="--c:var(--r0)"></i>&lt; 2</span>
-          <span><i style="--c:var(--r1)"></i>2–5</span>
-          <span><i style="--c:var(--r2)"></i>5–10</span>
-          <span><i style="--c:var(--r3)"></i>≥ 10</span>
-          <span><i style="--c:var(--none)"></i>no prediction</span>
-        </div>
-        <p class="fine">Anonymous airline aircraft only. A prediction is shown from the moment a flight enters the 40 NM ring until it lands.</p>
+        <div class="eyebrow">Levels (extra minutes before landing)</div>
+        <div class="ramp" id="ramp"></div>
+        <p class="fine">Aircraft are coloured by the level of their own prediction, from the moment they enter the
+          40 NM ring until they land. Grey: outside the ring, departing, or no prediction. Anonymous airline aircraft only.</p>
       </section>
 
       <details class="card reveal about">
-        <summary>What am I looking at?</summary>
-        <p>When an arriving flight enters a 40 NM circle around DXB, the model predicts its <em>additional ASMA time</em>:
-          minutes spent in the terminal airspace beyond an unimpeded reference for its entry sector and runway
-          (ICAO GANP KPI08; computed following EUROCONTROL's Additional ASMA time methodology, Ed. 01.00, 2023,
-          adapted for ADS-B data and a 24/7 airport).</p>
+        <summary>How it works and how good it is</summary>
+        <p><b>What is predicted.</b> When an arriving flight enters a 40 NM circle around DXB, the model predicts
+          its <em>additional time</em>: minutes in the terminal airspace beyond an unimpeded reference for its
+          direction and runway (ICAO GANP KPI08, following EUROCONTROL's Additional ASMA time method, Ed. 01.00,
+          2023, adapted for ADS-B data and a 24/7 airport). That is about 17 minutes (median) before landing.</p>
+        <p><b>Levels.</b> <span id="levels-text"></span></p>
+        <p><b>Early warning.</b> A second model forecasts the average for arrivals entering 30–60 minutes from now,
+          from what is known at the time (traffic, recent delays, runway direction, time of day). It has no flight
+          schedules, so it cannot see a rush that has not started yet. A 60–90 minute forecast was tested and was
+          no better than the typical daily pattern, so it is not shown.</p>
         <p id="model-card"></p>
+        <p id="day-stats"></p>
         <p>Live mode shows positions delayed by at least <span id="delay">5</span> minutes, without identifiers.
-          When the public receiver network sees too little of the traffic, live mode shows the time-of-day
-          average instead of model predictions.</p>
+          When the public receiver network sees too little of the traffic, live mode shows the typical value for
+          the hour instead of model predictions.</p>
       </details>
 
       <footer class="attribution reveal">
@@ -101,10 +118,11 @@
       </div>
       <div class="chart-wrap">
         <div class="chart-head">
-          <span class="chart-title">Extra arrival time over the day, 30-min mean (min)</span>
+          <span class="chart-title">Extra minutes for arrivals entering the ring, 30-min average</span>
           <span class="chart-legend">
             <span><i class="sw sw-pred"></i>Predicted at ring entry</span>
-            <span><i class="sw sw-act"></i>Actual at landing</span>
+            <span><i class="sw sw-act"></i>Actual (same flights)</span>
+            <span><i class="sw-warn"></i>Early warning issued</span>
           </span>
         </div>
         <svg id="chart" role="img" aria-label="Predicted and actual extra arrival time over the replay day"></svg>
