@@ -1,0 +1,28 @@
+{
+  "_source": "OpenStreetMap contributors, ODbL 1.0 (https://www.openstreetmap.org/copyright). Overpass API query aeroway=runway in 24.8,55.0,25.4,55.6; OSM data as of 2026-12-10T16:17:51Z. Split ways merged by their outer endpoints. 'ends' are the two runway ends as mapped (may include displaced thresholds).",
+  "airports": {
+    "DXB": {
+      "icao": "OMDB",
+      "runways": [
+        {"name": "12L/30R", "osm_ways": [95511342, 1059547901, 1076760102], "length_m": 4300, "width_m": 60,
+         "ends": {"12L": [25.2667249, 55.3466213], "30R": [25.2462962, 55.3834414]}},
+        {"name": "12R/30L", "osm_ways": [152351328, 1077849652], "length_m": 4447, "width_m": 60,
+         "ends": {"12R": [25.2561974, 55.3582935], "30L": [25.2353515, 55.3958753]}}
+      ]
+    },
+    "DWC": {
+      "icao": "OMDW",
+      "runways": [
+        {"name": "12/30", "osm_ways": [172911319], "length_m": 4500, "width_m": 60,
+         "ends": {"12": [24.907142, 55.1420706], "30": [24.8860704, 55.1801469]}}
+      ]
+    },
+    "SHJ": {
+      "icao": "OMSJ",
+      "runways": [
+        {"name": "12/30", "osm_ways": [626238300, 626238341, 626238299], "width_m": 60,
+         "ends": {"12": [25.3402601, 55.5015753], "30": [25.3206381, 55.53564]}}
+      ]
+    }
+  }
+}

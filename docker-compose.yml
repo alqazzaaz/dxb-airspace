@@ -1,0 +1,32 @@
+services:
+  collector:
+    build: .
+    restart: unless-stopped
+    env_file: .env            # OPENSKY_CLIENT_ID / OPENSKY_CLIENT_SECRET (never committed)
+    environment:
+      DATA_DIR: /data
+      POLL_INTERVAL_S: "30"
+      FLUSH_INTERVAL_S: "600"
+    volumes:
+      - ./data:/data
+    stop_grace_period: 60s    # time to flush the buffer on shutdown
+    mem_limit: 256m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  # adsb.lol daily archive importer: a one-shot job, not a long-running service.
+  # Started by the systemd timer (scripts/server/airspace-import.*) or by hand:
+  #   docker compose run --rm importer airspace-import-adsblol --recent 3
+  importer:
+    build: .
+    profiles: ["jobs"]          # never started by `docker compose up`
+    env_file: .env              # only SENTRY_DSN is used
+    environment:
+      DATA_DIR: /data
+    volumes:
+      - ./data:/data
+    mem_limit: 768m             # 512m OOM-killed a few days (2026-10-17, 2026-11-02)
+    command: ["airspace-import-adsblol", "--recent", "3"]

@@ -1,0 +1,75 @@
+icao,name,reason
+# Operators that hold an ICAO airline designator in Wikidata but must NOT be collected
+# (CLAUDE.md: no government, military, VIP, business-jet/private, medical traffic).
+# Built 2026-12-06 by reviewing active Wikidata entries whose names/types suggest non-airline use.
+# Judged from Wikidata names and types only; when in doubt we deny (losing a small charter costs little,
+# keeping a VIP/private flight is a privacy problem). Extend after reviewing dropped/kept prefixes in real data.
+AUH,Presidential Flight (UAE),government/VIP
+DUB,Dubai Royal Air Wing,government/VIP
+QAF,Qatar Amiri Flight,government/VIP
+ROJ,Royal Jet,VIP/business aviation
+QQE,Qatar Executive,business aviation
+FVS,Falcon Aviation Services,business aviation
+RJD,Rotana Jet,unclear (VIP/charter risk)
+MNJ,MenaJet,business aviation
+XAN,Mid East Jet,charter/business aviation
+PJP,Princely Jets,business aviation
+DOJ,Justice Prisoner and Alien Transportation System,government
+RRR,Royal Air Force Air Transport,military
+TOW,AirTanker Services Limited,military
+SSG,Slovak Government Flying Service,government
+TTF,224th Flight Unit,military
+EJA,NetJets,business aviation
+NJE,NetJets Europe,business aviation
+VJT,VistaJet,business aviation
+ELJ,Delta Private Jets,business aviation
+XOJ,XOJET,business aviation
+RSP,JetSuite,business aviation
+LNX,London Executive Aviation,business aviation
+GNJ,GainJet,business aviation
+KLJ,"KlasJet, UAB",business aviation
+JAS,Jet Aviation,business aviation
+ABP,ABS Jets,business aviation
+AMJ,Amjet Executive,business aviation
+AJI,Ameristar Jet Charter,charter/business aviation
+TJS,Tyrolean Jet Services,business aviation
+GSJ,Grossmann Jet Service,business aviation
+SLD,Silver Air,business aviation
+PWF,Private Wings,business aviation
+BOO,Bookajet,business aviation
+IFA,FAI rent-a-jet,business aviation/air ambulance
+MYO,Mayoral Executive Jet,business aviation
+SMF,San Marino Executive Aviation,business aviation
+ETV,European Executive,business aviation
+EAS,Executive Aerospace,business aviation
+EXU,Executive Airlines,business aviation
+VTE,Corporate Flight Management,business aviation
+CPT,Corporate Air,business aviation
+LRT,Liberty Jet Management,business aviation
+LSI,Fly 7 Executive Aviation,business aviation
+HLJ,HelloJets,business aviation
+RVP,Aero VIP,VIP
+ESW,ASG Business Aviation,business aviation
+OMD,Nomadic Aviation Group,business aviation
+MJF,MJET,business aviation
+BCC,Business Air,business aviation
+JMP,Businesswings,business aviation
+EVJ,Everjets,business aviation
+UGJ,UG Jet,business aviation
+CLF,Centreline Air Charter Ltd,charter/business aviation
+AXY,AirX Charter,charter/business aviation
+EDC,Air Charter Scotland,charter/business aviation
+KAI,KaiserAir,charter/business aviation
+CNK,Sunwest Aviation,charter/business aviation
+VPP,Vintage Props and Jets,charter
+CFH,CareFlight,medical
+TYW,Tyrol Air Ambulance,medical
+RES,AeroRescue,medical/rescue
+AZF,Air Zermatt,helicopter
+CDN,Canadian Helicopters,helicopter
+CHL,Canadian Helicopters,helicopter
+CHI,Cougar Helicopters,helicopter
+EMU,Sky Shuttle Helicopters,helicopter
+JBA,Helijet,helicopter
+PHM,Petroleum Helicopters International,helicopter
+NSK,Nishi Nippon Airlines,helicopter

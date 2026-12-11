@@ -1,0 +1,12 @@
+[Unit]
+Description=Import the last 3 days of the adsb.lol archive (skips days already imported)
+Wants=network-online.target docker.service
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+User=deploy
+WorkingDirectory=/home/deploy/airspace
+Nice=15
+# flock: skip quietly if a backfill (or another run) is already importing
+ExecStart=/usr/bin/flock -n -E 0 /home/deploy/airspace/import.lock /usr/bin/docker compose run --rm -T importer airspace-import-adsblol --recent 3

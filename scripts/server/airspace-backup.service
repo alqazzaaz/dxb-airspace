@@ -1,0 +1,9 @@
+[Unit]
+Description=Off-site backup of airspace collector data
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=deploy
+ExecStart=/home/deploy/airspace/backup.sh

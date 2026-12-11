@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily adsb.lol archive import (release appears ~03:30 UTC; second run catches late releases/failures)
+
+[Timer]
+OnCalendar=*-*-* 06:00:00 UTC
+OnCalendar=*-*-* 16:00:00 UTC
+RandomizedDelaySec=10m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

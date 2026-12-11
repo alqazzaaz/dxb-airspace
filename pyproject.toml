@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "airspace"
+version = "0.1.0"
+description = "Arrival congestion prediction for Dubai airports from OpenSky ADS-B data"
+requires-python = ">=3.12"
+dependencies = [
+    "requests==2.34.2",
+    "pyarrow==26.0.1",
+    "sentry-sdk==3.0.2",
+]
+
+[project.optional-dependencies]
+dev = ["pytest==9.2.0"]
+ml = ["pandas==3.1.2", "xgboost==3.4.1", "mlflow==3.18.1", "scikit-learn==1.10.0"]
+
+[project.scripts]
+airspace-collector = "airspace.collector:main"
+airspace-import-adsblol = "airspace.adsblol_archive:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"airspace.data" = ["*.csv"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

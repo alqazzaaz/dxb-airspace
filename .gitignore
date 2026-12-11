@@ -1,0 +1,18 @@
+# secrets
+.env
+*.env
+
+# collected data: never commit (OpenSky/adsb.lol data, CLAUDE.md). Root only: src/airspace/data/
+# holds the code's reference files (airline allowlist, denylist, runways) and must be committed.
+/data/
+
+# MLflow runs and models (trained on non-public data; regenerate with `python -m airspace.train`)
+mlruns/
+mlartifacts/
+mlflow.db
+
+# python
+__pycache__/
+*.pyc
+.venv/
+*.egg-info/
