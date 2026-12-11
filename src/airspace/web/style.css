@@ -13,10 +13,12 @@
   --dim: #56626e;
   --amber: #e39a1e;       /* UI accent */
   --cyan: #2a9fd0;
-  /* level ramp Normal..Severe, one hue dark -> light. Validated (dataviz validator, --ordinal, dark, against the
-     map surface #1c2228): monotone, visible steps, darkest step 4.75:1. Brightened 2026-12-11: the old darkest
-     step (#7a5418) was only 2.38:1 and hard to see on the map. */
-  --r0: #b08440; --r1: #d0962c; --r2: #eeaa2a; --r3: #ffd57a;
+  /* level colours Normal / Elevated / Heavy / Severe = traffic light (these are STATUS levels).
+     Lightness steps as well as hue, so they stay distinguishable with red-green colour blindness.
+     Validated 2026-12-11 (dataviz validator, dark, map surface #1c2228, all pairs incl. grey):
+     CVD worst dE 8.1 (deutan, orange-green), normal vision >= 16, contrast >= 3:1. The level is
+     also always named in text (status card, tooltip, legend), so colour is never the only cue. */
+  --r0: #5ccf7f; --r1: #ffd84a; --r2: #ff9433; --r3: #e5484d;
   /* no prediction: neutral light grey, >= 3:1 on the map, CVD-separable from #b08440 (deutan dE 16) */
   --none: #a3b1bf;
   /* timeline series (validated pair) */
