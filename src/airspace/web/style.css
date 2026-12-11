@@ -13,9 +13,12 @@
   --dim: #56626e;
   --amber: #e39a1e;       /* UI accent */
   --cyan: #2a9fd0;
-  /* congestion ramp, single hue dark -> light (validated against #0d1117) */
-  --r0: #7a5418; --r1: #b0761a; --r2: #e39a1e; --r3: #ffc75a;
-  --none: #6b7785;
+  /* level ramp Normal..Severe, one hue dark -> light. Validated (dataviz validator, --ordinal, dark, against the
+     map surface #1c2228): monotone, visible steps, darkest step 4.75:1. Brightened 2026-12-11: the old darkest
+     step (#7a5418) was only 2.38:1 and hard to see on the map. */
+  --r0: #b08440; --r1: #d0962c; --r2: #eeaa2a; --r3: #ffd57a;
+  /* no prediction: neutral light grey, >= 3:1 on the map, CVD-separable from #b08440 (deutan dE 16) */
+  --none: #a3b1bf;
   /* timeline series (validated pair) */
   --pred: #d08300; --act: #2a9fd0;
   --panel-2: var(--panel-2); --track: var(--track); --grid: var(--grid); --on-accent: var(--on-accent); --accent-bg: var(--accent-bg);

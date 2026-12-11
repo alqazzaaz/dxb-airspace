@@ -18,7 +18,7 @@ from importlib import resources
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 
@@ -53,6 +53,14 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(title="DXB arrival congestion (experimental student project)", lifespan=lifespan)
 
 
+@app.middleware("http")
+async def revalidate(request: Request, call_next):
+    """Every response revalidates (ETag/Last-Modified -> cheap 304s) so a deploy is visible at once."""
+    resp = await call_next(request)
+    resp.headers.setdefault("Cache-Control", "no-cache")
+    return resp
+
+
 @app.get("/api/meta")
 def api_meta() -> dict:
     m = meta()
@@ -76,14 +84,20 @@ def api_meta() -> dict:
 
 
 @app.get("/api/replay/{day}")
-def api_replay(day: str) -> Response:
+def api_replay(day: str, request: Request) -> Response:
     if not DAY_RE.match(day):
         raise HTTPException(400, "day must be YYYY-MM-DD")
     f = REPLAY_DIR / f"{day}.json.gz"
     if not f.exists():
         raise HTTPException(404, "no replay for this day")
-    return Response(f.read_bytes(), media_type="application/json",
-                    headers={"Content-Encoding": "gzip", "Cache-Control": "public, max-age=3600"})
+    # Revalidate on every load (no-cache + ETag from file version): a rebuilt replay file must never
+    # be served stale from the browser cache, but an unchanged one costs only a 304.
+    st = f.stat()
+    etag = f'"{st.st_mtime_ns:x}-{st.st_size:x}"'
+    headers = {"Cache-Control": "no-cache", "ETag": etag}
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers=headers)
+    return Response(f.read_bytes(), media_type="application/json", headers={**headers, "Content-Encoding": "gzip"})
 
 
 def coverage_estimate(m: dict) -> tuple[float | None, str | None]:
