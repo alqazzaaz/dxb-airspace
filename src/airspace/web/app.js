@@ -551,9 +551,99 @@ function loop(now) {
   requestAnimationFrame(loop);
 }
 
+// ---------------------------------------------------------------- accuracy as data grows
+let acc = null, accModel = "per_flight";
+const ACC_NAMES = { per_flight: "Per-flight prediction", forecast_30: "30–60 min forecast" };
+
+function drawAcc() {
+  const pts = acc?.learning_curve?.points;
+  const svg = $("acc-chart");
+  svg.innerHTML = "";
+  if (!pts?.length) return;
+  const rows = pts.map(p => {
+    const m = p[accModel];
+    const base = Math.min(m.mae_hour_mean, m.mae_persistence);
+    return { days: p.train_days, model: m.mae_model, base, which: base === m.mae_hour_mean ? "typical value of the hour" : "same as the last hour" };
+  });
+  const W = 300, H = 150, L = 30, R = 92, T = 10, B = 26;
+  const xs = rows.map(r => r.days), ys = rows.flatMap(r => [r.model, r.base]);
+  const x0 = 0, x1 = Math.max(...xs), y1 = Math.ceil(Math.max(...ys) + 0.5);
+  const x = v => L + (v - x0) / (x1 - x0) * (W - L - R);
+  const y = v => T + (1 - v / y1) * (H - T - B);
+  const g = el("g", { class: "grid" }, svg), ax = el("g", { class: "axis" }, svg);
+  const step = y1 > 6 ? 2 : 1;
+  for (let v = 0; v <= y1; v += step) {
+    el("line", { x1: L, x2: W - R, y1: y(v), y2: y(v) }, g);
+    el("text", { x: L - 6, y: y(v) + 3, "text-anchor": "end" }, ax).textContent = v;
+  }
+  for (const d of xs) el("text", { x: x(d), y: H - B + 14, "text-anchor": "middle" }, ax).textContent = d;
+  el("text", { x: (L + W - R) / 2, y: H - 2, "text-anchor": "middle", class: "axis-title" }, ax).textContent = "days of training data";
+  el("text", { x: 2, y: T - 2, class: "axis-title" }, ax).textContent = "min";
+  const path = k => rows.map((r, i) => `${i ? "L" : "M"}${x(r.days)},${y(r[k])}`).join("");
+  el("path", { d: path("base"), class: "series s-base" }, svg);
+  el("path", { d: path("model"), class: "series s-model" }, svg);
+  for (const r of rows) {
+    el("circle", { cx: x(r.days), cy: y(r.base), r: 3, class: "dot d-base" }, svg);
+    el("circle", { cx: x(r.days), cy: y(r.model), r: 3.5, class: "dot d-model" }, svg);
+  }
+  const last = rows[rows.length - 1];
+  let ym = y(last.model) + 4, yb = y(last.base) + 4;
+  if (Math.abs(ym - yb) < 13) { if (ym > yb) ym = yb + 13; else yb = ym + 13; }
+  el("text", { x: W - R + 8, y: ym, class: "end-label" }, svg).textContent = `Model ${last.model.toFixed(1)}`;
+  el("text", { x: W - R + 8, y: yb, class: "end-label" }, svg).textContent = `Simple rule ${last.base.toFixed(1)}`;
+
+  // hover: nearest training size
+  const hit = el("rect", { x: L, y: T, width: W - L - R, height: H - T - B, fill: "transparent" }, svg);
+  const tip = $("acc-tip");
+  const cross = el("line", { y1: T, y2: H - B, class: "cross", visibility: "hidden" }, svg);
+  hit.onmousemove = e => {
+    const b = svg.getBoundingClientRect(), vx = (e.clientX - b.left) / b.width * W;
+    const r = rows.reduce((a, c) => Math.abs(x(c.days) - vx) < Math.abs(x(a.days) - vx) ? c : a);
+    cross.setAttribute("x1", x(r.days)); cross.setAttribute("x2", x(r.days)); cross.setAttribute("visibility", "visible");
+    tip.hidden = false;
+    tip.style.left = `${x(r.days) / W * b.width}px`;
+    tip.innerHTML = `<span class="t">${r.days} days of training</span><br>Model ${r.model.toFixed(2)} min<br>` +
+      `<span class="t">Best simple rule ${r.base.toFixed(2)} (${r.which})</span>`;
+  };
+  hit.onmouseleave = () => { tip.hidden = true; cross.setAttribute("visibility", "hidden"); };
+
+  const first = rows[0];
+  const lc = acc.learning_curve;
+  $("acc-text").innerHTML = `Each point is the same model retrained on more days (from ${pts[0].train_range[0]}) and ` +
+    `scored on the same ${lc.benchmark_days} held-out days (${lc.benchmark[0]} to ${lc.benchmark[1]}), so the points are comparable. ` +
+    `${ACC_NAMES[accModel]}: average error ${first.model.toFixed(1)} min with ${first.days} days, ${last.model.toFixed(1)} with ${last.days}. ` +
+    (accModel === "per_flight"
+      ? `It beats the best simple rule already with a week of data; more data still helps.`
+      : `It only pulls clearly ahead of the typical value of the hour after about a month of data.`);
+}
+
+function renderAccuracy() {
+  if (!acc?.learning_curve) return;
+  $("acc-card").hidden = false;
+  document.querySelectorAll(".acc-tabs button").forEach(b => b.onclick = () => {
+    accModel = b.dataset.m;
+    document.querySelectorAll(".acc-tabs button").forEach(x => x.setAttribute("aria-checked", x === b));
+    drawAcc();
+  });
+  drawAcc();
+  // training history: one row per training run, same benchmark
+  const runs = {};
+  for (const h of acc.history) {
+    const k = `${h.trained_at}|${h.train_range.join()}`;
+    (runs[k] ??= { at: h.trained_at, days: h.train_days, range: h.train_range })[h.model] = h;
+  }
+  const list = Object.values(runs).sort((a, b) => b.at.localeCompare(a.at));
+  if (!list.length) { $("acc-hist").innerHTML = ""; return; }
+  const f = h => h ? `${h.mae_model.toFixed(2)} <span class="muted">/ ${h.mae_best_baseline.toFixed(2)}</span>` : "–";
+  $("acc-hist").innerHTML = `<caption>Training runs (error: model / best simple rule, min)</caption>` +
+    `<tr><th>Trained</th><th>Data</th><th>Per-flight</th><th>Forecast</th></tr>` +
+    list.map(r => `<tr><td>${r.at.slice(0, 10)}</td><td>${r.days} d</td><td>${f(r.per_flight)}</td><td>${f(r.forecast_30_60)}</td></tr>`).join("");
+}
+
 // ---------------------------------------------------------------- init
 (async () => {
   meta = await (await fetch("api/meta")).json();
+  fetch("api/accuracy").then(r => r.json()).then(d => { acc = d; renderAccuracy(); }).catch(() => {});
   resizeSky();
   drawGeometry();
   buildSectorList();

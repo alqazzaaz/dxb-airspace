@@ -4,16 +4,21 @@
 
 Steps:
 1. Keep only days whose DXB landing count (importer manifest) shows near-full coverage.
-2. Chronological split by day: train / validation / test (no shuffling: future must not leak).
+2. Split by day. TEST = the frozen BENCHMARK days (BENCH, never trained on), so every run, past and
+   future, is scored on exactly the same flights and runs are comparable over time. They are the
+   last full-coverage period we have, so all training data lies before them (a true forecast test).
+   Validation = the last days before the benchmark, train = everything earlier.
 3. Reference times from TRAIN only; features at ring entry (features.build).
 4. Baselines: zero (= unimpeded), hour-of-day mean, persistence (recent 60-min mean).
 5. XGBoost with early stopping on validation.
 6. Coverage-degradation experiment on the test days: keep each arrival with prob p, rebuild the
    features, evaluate on the arrivals still visible (as live mode would).
+7. Append the benchmark result to data/models/history.jsonl (model history shown on the map).
 """
 
 import argparse
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 
 import mlflow
@@ -24,6 +29,8 @@ import xgboost as xgb
 from airspace import features as F
 
 DUBAI_TZ = "Asia/Dubai"
+BENCH = ("2025-12-21", "2025-12-31")     # frozen benchmark (test) days; never change, never train on
+HISTORY = Path("data/models/history.jsonl")
 
 
 def mae(y, p):
@@ -36,6 +43,24 @@ def day_coverage(data_dir: Path) -> pd.Series:
         s = json.loads(m.read_text())
         rows[s["day"]] = s["events"].get("DXB_landings", 0)
     return pd.Series(rows).sort_index()
+
+
+def split_days(days: list[str], val_frac: float = 0.15, bench=BENCH) -> tuple[list, list, list]:
+    """train / val / test(benchmark). Only days BEFORE the benchmark are used for training."""
+    test = [d for d in days if bench[0] <= d <= bench[1]]
+    before = [d for d in days if d < bench[0]]
+    if not test or len(before) < 3:
+        raise SystemExit(f"need benchmark days {bench} and >= 3 earlier full-coverage days")
+    n_val = max(1, round(len(before) * val_frac))
+    return before[:-n_val], before[-n_val:], test
+
+
+def full_coverage_arrivals(arrivals: str, data_dir: Path, min_coverage: int) -> tuple[pd.DataFrame, list[str]]:
+    cov = day_coverage(data_dir)
+    days = sorted(cov[cov >= min_coverage].index)
+    arr = F.add_combo(pd.read_parquet(arrivals))
+    arr["day"] = pd.to_datetime(arr.landing_t, unit="s", utc=True).dt.strftime("%Y-%m-%d")
+    return arr[arr.day.isin(days)], days
 
 
 def min_coverage_for_model(degr: dict) -> float:
@@ -62,61 +87,68 @@ def evaluate(X: pd.DataFrame, model, hour_mean: pd.Series, train_mean: float) ->
     }
 
 
+def fit(arr: pd.DataFrame, train_days, val_days, test_days) -> dict:
+    """References + features from TRAIN only, XGBoost with early stopping; returns everything needed."""
+    tr_arr = arr[arr.day.isin(train_days)]
+    ref = F.reference_times(tr_arr)
+    typical = (pd.to_datetime(tr_arr.landing_t, unit="s", utc=True).dt.tz_convert(DUBAI_TZ).dt.hour
+               .value_counts().sort_index() / len(train_days))
+    X = F.build(arr[arr.day.isin(list(train_days) + list(val_days) + list(test_days))], ref, typical)
+    X["day"] = pd.to_datetime(X.landing_t, unit="s", utc=True).dt.strftime("%Y-%m-%d")
+    tr, va, te = (X[X.day.isin(d)] for d in (train_days, val_days, test_days))
+    hour_mean = tr.groupby("hour").add_min.mean()
+    train_mean = float(tr.add_min.mean())
+    model = xgb.XGBRegressor(n_estimators=2000, learning_rate=0.03, max_depth=5, subsample=0.8,
+                             colsample_bytree=0.8, min_child_weight=10, objective="reg:absoluteerror",
+                             early_stopping_rounds=100, random_state=0)
+    model.fit(tr[F.FEATURES], tr.add_min, eval_set=[(va[F.FEATURES], va.add_min)], verbose=False)
+    return {"model": model, "ref": ref, "typical": typical, "tr": tr, "va": va, "te": te,
+            "hour_mean": hour_mean, "train_mean": train_mean,
+            "test": evaluate(te, model, hour_mean, train_mean), "val": evaluate(va, model, hour_mean, train_mean)}
+
+
+def append_history(row: dict, path: Path = HISTORY) -> None:
+    """One line per production training run, scored on the frozen benchmark."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    row = {"trained_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%MZ"), "benchmark": list(BENCH), **row}
+    with path.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(row) + "\n")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--data-dir", default="data")
     ap.add_argument("--arrivals", default="data/derived/arrivals_dxb.parquet")
     ap.add_argument("--min-coverage", type=int, default=550, help="min DXB landings/day to count as full coverage")
     ap.add_argument("--val-frac", type=float, default=0.15)
-    ap.add_argument("--test-frac", type=float, default=0.2)
     ap.add_argument("--seeds", type=int, default=3)
     ap.add_argument("--bundle-dir", default="data/models/latest")
+    ap.add_argument("--no-history", action="store_true", help="do not append to the model history")
     args = ap.parse_args()
     data_dir = Path(args.data_dir)
 
-    cov = day_coverage(data_dir)
-    days = sorted(cov[cov >= args.min_coverage].index)
-    if len(days) < 5:
-        raise SystemExit(f"only {len(days)} full-coverage days (>= {args.min_coverage} DXB landings); need more data")
-    arr = F.add_combo(pd.read_parquet(args.arrivals))
-    arr["day"] = pd.to_datetime(arr.landing_t, unit="s", utc=True).dt.strftime("%Y-%m-%d")
-    arr = arr[arr.day.isin(days)]
-
-    n_test = max(1, round(len(days) * args.test_frac))
-    n_val = max(1, round(len(days) * args.val_frac))
-    test_days, val_days, train_days = days[-n_test:], days[-n_test - n_val:-n_test], days[:-n_test - n_val]
-    ref = F.reference_times(arr[arr.day.isin(train_days)])
-    tr_arr = arr[arr.day.isin(train_days)]
-    typical = (pd.to_datetime(tr_arr.landing_t, unit="s", utc=True).dt.tz_convert(DUBAI_TZ).dt.hour
-               .value_counts().sort_index() / len(train_days))
-
-    X = F.build(arr, ref, typical)
-    X["day"] = pd.to_datetime(X.landing_t, unit="s", utc=True).dt.strftime("%Y-%m-%d")
-    tr, va, te = (X[X.day.isin(d)] for d in (train_days, val_days, test_days))
-    hour_mean = tr.groupby("hour").add_min.mean()
-    train_mean = float(tr.add_min.mean())
+    arr, days = full_coverage_arrivals(args.arrivals, data_dir, args.min_coverage)
+    train_days, val_days, test_days = split_days(days, args.val_frac)
+    r = fit(arr, train_days, val_days, test_days)
+    model, ref, typical, tr, va, te = r["model"], r["ref"], r["typical"], r["tr"], r["va"], r["te"]
+    hour_mean, train_mean = r["hour_mean"], r["train_mean"]
+    res = {"val": r["val"], "test": r["test"]}
 
     mlflow.set_experiment("dxb-additional-asma")
     with mlflow.start_run():
         mlflow.log_params({
             "min_coverage": args.min_coverage, "train_days": len(train_days), "val_days": len(val_days),
             "test_days": len(test_days), "train_range": f"{train_days[0]}..{train_days[-1]}",
-            "test_range": f"{test_days[0]}..{test_days[-1]}", "n_train": len(tr), "n_val": len(va),
-            "n_test": len(te), "features": ",".join(F.FEATURES),
+            "test_range": f"{test_days[0]}..{test_days[-1]}", "benchmark": f"{BENCH[0]}..{BENCH[1]}",
+            "n_train": len(tr), "n_val": len(va), "n_test": len(te), "features": ",".join(F.FEATURES),
             "references_min": json.dumps({k: round(v / 60, 2) for k, v in ref.items()}),
         })
-        model = xgb.XGBRegressor(n_estimators=2000, learning_rate=0.03, max_depth=5, subsample=0.8,
-                                 colsample_bytree=0.8, min_child_weight=10, objective="reg:absoluteerror",
-                                 early_stopping_rounds=100, random_state=0)
-        model.fit(tr[F.FEATURES], tr.add_min, eval_set=[(va[F.FEATURES], va.add_min)], verbose=False)
         mlflow.log_param("best_iteration", model.best_iteration)
-
-        res = {"val": evaluate(va, model, hour_mean, train_mean), "test": evaluate(te, model, hour_mean, train_mean)}
         for split, m in res.items():
             mlflow.log_metrics({f"{split}_{k}": v for k, v in m.items()})
 
         # coverage degradation on the test days
-        others = arr[~arr.day.isin(test_days)]
+        others = arr[arr.day.isin(train_days + val_days)]
         test_arr = arr[arr.day.isin(test_days)]
         degr = {}
         for p in (1.0, 0.75, 0.5, 0.25):
@@ -145,13 +177,21 @@ def main() -> None:
             "hour_mean_min": {int(k): float(v) for k, v in hour_mean.items()},
             "train_mean_min": train_mean,
             "train_range": [train_days[0], train_days[-1]], "test_range": [test_days[0], test_days[-1]],
+            "benchmark": list(BENCH),
             "test": res["test"], "degradation": {str(p): m for p, m in degr.items()},
             "min_coverage_for_model": min_coverage_for_model(degr),
         }, indent=1))
         mlflow.log_artifacts(str(bundle), "bundle")
 
+    if not args.no_history:
+        t = res["test"]
+        append_history({"model": "per_flight", "run_id": run_id, "train_range": [train_days[0], train_days[-1]],
+                        "train_days": len(train_days), "n_train": int(len(tr)), "mae_model": round(t["mae_model"], 3),
+                        "mae_best_baseline": round(min(t["mae_persistence"], t["mae_hour_mean"]), 3),
+                        "mae_hour_mean": round(t["mae_hour_mean"], 3), "mae_persistence": round(t["mae_persistence"], 3)})
+
     print(f"days: train {len(train_days)} ({train_days[0]}..{train_days[-1]}), val {len(val_days)}, "
-          f"test {len(test_days)} ({test_days[0]}..{test_days[-1]})")
+          f"test/benchmark {len(test_days)} ({test_days[0]}..{test_days[-1]})")
     print(f"rows: train {len(tr)}, val {len(va)}, test {len(te)}; label mean (train) {train_mean:.2f} min")
     print("references (min):", {k: round(v / 60, 1) for k, v in ref.items()})
     for split, m in res.items():

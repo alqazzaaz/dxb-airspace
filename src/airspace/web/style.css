@@ -254,3 +254,26 @@ button { font: inherit; color: inherit; cursor: pointer; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-delay: 0s !important; transition-duration: .01ms !important; }
 }
+
+/* ---------------------------------------------------------------- accuracy as data grows */
+.acc-tabs { display: flex; gap: 0; margin-top: 10px; border: 1px solid var(--line-2); width: fit-content; }
+.acc-tabs button { background: none; border: 0; padding: 4px 10px; font: 11px var(--head); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); cursor: pointer; }
+.acc-tabs button[aria-checked="true"] { background: var(--amber); color: var(--on-accent); }
+.acc-tabs button:not([aria-checked="true"]):hover { color: var(--text); }
+.acc-chart-wrap { position: relative; margin-top: 8px; }
+#acc-chart { width: 100%; height: auto; display: block; }
+#acc-chart .grid line { stroke: var(--grid); }
+#acc-chart .axis text { fill: var(--dim); font: 10px var(--mono); }
+#acc-chart .axis .axis-title { fill: var(--muted); font: 10px var(--body); }
+#acc-chart .series { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+#acc-chart .s-model { stroke: var(--pred); }
+#acc-chart .s-base { stroke: var(--muted); stroke-dasharray: 4 3; }
+#acc-chart .dot { stroke: var(--panel); stroke-width: 2; }
+#acc-chart .d-model { fill: var(--pred); }
+#acc-chart .d-base { fill: var(--muted); }
+#acc-chart .end-label { font: 11px var(--body); fill: var(--text-2); }
+#acc-chart .cross { stroke: var(--muted); stroke-dasharray: 2 3; }
+.acc-table { width: 100%; margin-top: 10px; border-collapse: collapse; font-size: 12px; color: var(--text-2); }
+.acc-table caption { text-align: left; font-size: 11px; color: var(--muted); padding-bottom: 4px; }
+.acc-table th { text-align: left; font-weight: 500; color: var(--muted); border-bottom: 1px solid var(--line); padding: 3px 6px 3px 0; }
+.acc-table td { padding: 3px 6px 3px 0; border-bottom: 1px solid var(--line); }

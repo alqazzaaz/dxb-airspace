@@ -81,6 +81,20 @@
           have not reached the ring yet, departures, aircraft passing through). Anonymous airline aircraft only.</p>
       </section>
 
+      <details class="card reveal about acc" id="acc-card" open hidden>
+        <summary>Accuracy as data grows</summary>
+        <div class="acc-tabs" role="radiogroup" aria-label="Model">
+          <button role="radio" data-m="per_flight" aria-checked="true">Per-flight</button>
+          <button role="radio" data-m="forecast_30" aria-checked="false">30–60 min forecast</button>
+        </div>
+        <div class="acc-chart-wrap">
+          <svg id="acc-chart" viewBox="0 0 300 150" role="img" aria-label="Average error versus days of training data"></svg>
+          <div class="chart-tip" id="acc-tip" hidden></div>
+        </div>
+        <p id="acc-text"></p>
+        <table class="acc-table" id="acc-hist"></table>
+      </details>
+
       <details class="card reveal about">
         <summary>How it works and how good it is</summary>
         <p><b>What is predicted.</b> When an arriving flight enters a 40 NM circle around DXB, the model predicts

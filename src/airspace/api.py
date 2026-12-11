@@ -83,6 +83,19 @@ def api_meta() -> dict:
     }
 
 
+@app.get("/api/accuracy")
+def api_accuracy() -> dict:
+    """Learning curve (benchmark.py) + training history (train.py/forecast.py), both scored on the
+    same frozen benchmark days, so the numbers are comparable."""
+    models = DATA_DIR / "models"
+    lc = models / "learning_curve.json"
+    hist = models / "history.jsonl"
+    return {
+        "learning_curve": json.loads(lc.read_text()) if lc.exists() else None,
+        "history": [json.loads(l) for l in hist.read_text().splitlines() if l.strip()] if hist.exists() else [],
+    }
+
+
 @app.get("/api/replay/{day}")
 def api_replay(day: str, request: Request) -> Response:
     if not DAY_RE.match(day):
