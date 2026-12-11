@@ -341,7 +341,7 @@ async function loadReplay(day) {
   const best = Math.min(...rows.map(r => r[1]));
   $("daystats").innerHTML = `${s.arrivals_predicted} arrivals predicted. Mean absolute error over the day:` +
     `<div class="mae">${rows.map(([k, v]) => `<span>${k}</span><span class="${v === best ? "best" : ""}">${v.toFixed(2)} min</span>`).join("")}</div>`;
-  $("status-text").textContent = `Replay · ${dayLabel(day).dd} ${day.slice(0, 4)}`;
+  if (mode === "replay") $("status-text").textContent = `Replay · ${dayLabel(day).dd} ${day.slice(0, 4)}`;
   drawChart();
 }
 
@@ -498,14 +498,14 @@ function loop(now) {
     if (e.code === "ArrowLeft") seek(simT - 300);
   });
 
-  setMode("replay");
+  setMode(location.hash === "#live" ? "live" : "replay");
   const days = meta.replay_days;
   // deep link: #YYYY-MM-DD or #YYYY-MM-DD@HH:MM (Dubai time)
   const h = location.hash.match(/^#(\d{4}-\d{2}-\d{2})(?:@(\d{2}):(\d{2}))?$/);
   const start = h && days.includes(h[1]) ? h[1] : days.includes("2025-12-30") ? "2025-12-30" : days[days.length - 1];
+  requestAnimationFrame(loop);
   if (start) {
     await loadReplay(start);
     if (h?.[2]) seek(Date.parse(start + "T00:00:00Z") / 1000 + (((+h[2] - 4) * 3600 + +h[3] * 60) + 86400) % 86400);
   }
-  requestAnimationFrame(loop);
 })();

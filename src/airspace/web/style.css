@@ -201,7 +201,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .timeline.live .play { visibility: hidden; }
 
 /* ---------------------------------------------------------------- entrance */
-.reveal { opacity: 0; transform: translateY(8px); animation: rise .6s var(--ease) forwards; }
+/* the hidden state exists only inside the animation (fill backwards), so content is visible even if animations never run */
+.reveal { animation: rise .6s var(--ease) backwards; }
 .panel > .reveal:nth-child(1) { animation-delay: .05s; }
 .panel > .reveal:nth-child(2) { animation-delay: .12s; }
 .panel > .reveal:nth-child(3) { animation-delay: .19s; }
@@ -210,7 +211,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .panel > .reveal:nth-child(6) { animation-delay: .40s; }
 .panel > .reveal:nth-child(7) { animation-delay: .47s; }
 .timeline.reveal { animation-delay: .2s; }
-@keyframes rise { to { opacity: 1; transform: none; } }
+@keyframes rise { from { opacity: 0; transform: translateY(8px); } }
 .flash { animation: flash .5s ease-out; }
 @keyframes flash { from { color: var(--amber); } }
 
@@ -228,5 +229,4 @@ button { font: inherit; color: inherit; cursor: pointer; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-delay: 0s !important; transition-duration: .01ms !important; }
-  .reveal { opacity: 1; transform: none; }
 }
