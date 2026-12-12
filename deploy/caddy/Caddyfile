@@ -1,0 +1,16 @@
+# Public entry point: HTTPS (Let's Encrypt, automatic) -> FastAPI container.
+# No access log (Caddy logs requests only if a `log` directive is set), so no visitor IPs on disk.
+dxb-airspace.alqazzaaz.com {
+	encode zstd gzip
+
+	# PRIVATE until we go public: password prompt from ~/airspace/caddy/auth.caddy
+	# (written by scripts/server/set-site-password.sh; never committed).
+	# Going public = empty that file (`: > ~/airspace/caddy/auth.caddy`) and reload Caddy.
+	# If the file is missing, Caddy refuses to start: fails closed, never accidentally public.
+	import /etc/caddy/auth.caddy
+
+	request_body {
+		max_size 4KB
+	}
+	reverse_proxy api:8000
+}

@@ -20,3 +20,6 @@ __pycache__/
 *.pyc
 .venv/
 *.egg-info/
+
+# site password hash (scripts/server/set-site-password.sh)
+/caddy/
