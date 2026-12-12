@@ -329,7 +329,7 @@ function showReplayFrame(f, i) {
   const hm = hourMean(f.t);
   $("status-lead").textContent = f.now_pred == null
     ? "No arrivals entered the area in the last 30 minutes."
-    : `Arrivals entering the Dubai area now are expected to need about ${mins(f.now_pred)} longer than an unimpeded approach.`;
+    : `Arrivals entering the Dubai area now are expected to need about ${mins(f.now_pred)} longer than a straight-in approach.`;
   $("status-sub").textContent = `Typical for ${String(hm.h).padStart(2, "0")}:00: about ${mins(hm.v)}. ` +
     `${f.n_in_ring} arrival${f.n_in_ring === 1 ? "" : "s"} inside the 40 NM ring now` +
     (f.n_holding != null ? `, ${f.n_holding} of them holding (circled).` : ".");
@@ -506,7 +506,7 @@ async function refreshLive() {
   const L = setLevel("level-text", "level-swatch", d.baseline_min);
   $("trend").textContent = "";
   $("status-lead").textContent = `At ${String(d.hour).padStart(2, "0")}:00 Dubai time, arrivals typically need about ` +
-    `${mins(d.baseline_min)} longer than an unimpeded approach.`;
+    `${mins(d.baseline_min)} longer than a straight-in approach.`;
   $("status-sub").textContent = "This is the typical value from the training period, not a live prediction.";
   setLevel("fc-text", "fc-swatch", null);
   $("fc-lead").textContent = "Not available in live mode yet: the forecast needs live landing data, which is planned.";

@@ -109,17 +109,18 @@
 
       <details class="card reveal about acc" id="mon-card" hidden>
         <summary>Daily model check</summary>
-        <p>Every morning the pipeline scores the model on yesterday's real landings (archive data) and checks
-          coverage and input drift. Quality is only judged on days with enough coverage.</p>
+        <p>Every morning the model is checked against yesterday's real landings: how much traffic was seen and
+          whether the data looks unusual. Accuracy is only judged on days where enough traffic was seen.</p>
         <table class="acc-table" id="mon-table"></table>
       </details>
 
       <details class="card reveal about">
         <summary>How it works and how good it is</summary>
         <p><b>What is predicted.</b> When an arriving flight enters a 40 NM circle around DXB, the model predicts
-          its <em>additional time</em>: minutes in the terminal airspace beyond an unimpeded reference for its
-          direction and runway (ICAO GANP KPI08, following EUROCONTROL's Additional ASMA time method, Ed. 01.00,
-          2023, adapted for ADS-B data and a 24/7 airport). That is about 17 minutes (median) before landing.</p>
+          how many minutes longer it will need until landing than a flight coming straight in from the same
+          direction to the same runway. This follows an industry measure (ICAO KPI08 / EUROCONTROL's Additional
+          ASMA time), adapted to public flight-tracking data. The prediction is made about 17 minutes (median)
+          before landing.</p>
         <p><b>Levels.</b> <span id="levels-text"></span></p>
         <p><b>Holding.</b> Detected from the flight paths: an aircraft counts as holding when its track turns a full
           360° in one direction within 15 minutes and it ends up within 8 km of where the turn started (a racetrack
@@ -128,12 +129,11 @@
         <p><b>Early warning.</b> A second model forecasts the average for arrivals entering 30–60 minutes from now,
           from what is known at the time (traffic, recent delays, runway direction, time of day). It has no flight
           schedules, so it cannot see a rush that has not started yet. A 60–90 minute forecast was tested and was
-          no better than the typical daily pattern, so it is not shown.</p>
+          only slightly better than the typical daily pattern, so it is not shown.</p>
         <p id="model-card"></p>
         <p id="day-stats"></p>
         <p>Live mode shows positions delayed by at least <span id="delay">5</span> minutes, without identifiers.
-          When the public receiver network sees too little of the traffic, live mode shows the typical value for
-          the hour instead of model predictions.</p>
+          It shows the typical value for the hour; live model predictions are not available yet.</p>
       </details>
 
       <footer class="attribution reveal">
