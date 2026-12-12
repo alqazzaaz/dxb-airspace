@@ -172,7 +172,19 @@ def evaluate(S: pd.DataFrame, model, hour_mean: pd.Series, train_mean: float, he
     return r
 
 
-def main() -> None:
+def history_row(meta: dict, note: str = "", **extra) -> dict:
+    """One model-history line from a forecast bundle meta (H=30 scored on the frozen benchmark)."""
+    h = meta["horizons"]["30"]
+    t = h["test"]
+    return {"model": "forecast_30_60", "run_id": meta["run_id"], "note": note, "train_range": meta["train_range"],
+            "train_days": meta.get("train_days"), "n_train": h["n_train"], "mae_model": round(t["mae_model"], 3),
+            "mae_best_baseline": round(min(t["mae_persistence"], t["mae_hour_mean"]), 3),
+            "mae_hour_mean": round(t["mae_hour_mean"], 3), "mae_persistence": round(t["mae_persistence"], 3),
+            "warn_precision": round(t["warn_heavy"]["model"]["precision"], 3),
+            "warn_recall": round(t["warn_heavy"]["model"]["recall"], 3), **extra}
+
+
+def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--data-dir", default="data")
     ap.add_argument("--arrivals", default="data/derived/arrivals_dxb.parquet")
@@ -182,7 +194,7 @@ def main() -> None:
     ap.add_argument("--bundle-dir", default="data/models/forecast")
     ap.add_argument("--note", default="", help="what changed in this run (shown in the model history)")
     ap.add_argument("--no-history", action="store_true")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
     arr, days = full_coverage_arrivals(args.arrivals, Path(args.data_dir), args.min_coverage)
     train_days, val_days, test_days = split_days(days, args.val_frac)   # test = frozen benchmark
@@ -197,6 +209,7 @@ def main() -> None:
                            "step_s": STEP_S, "window_s": WINDOW_S, "min_flights": MIN_FLIGHTS,
                            "features": ",".join(FEATURES)})
         thresholds = None
+        model_uris = {}
         for H in HORIZONS:
             tr, va, te = horizon_splits(P, H)
             if thresholds is None:   # alert levels from the distribution of TRAINING windows
@@ -234,6 +247,8 @@ def main() -> None:
             bundle = Path(args.bundle_dir)
             bundle.mkdir(parents=True, exist_ok=True)
             model.save_model(bundle / f"model_h{H}.json")
+            model_uris[str(H)] = mlflow.xgboost.log_model(model, name=f"model_h{H}",
+                                                          input_example=te[FEATURES].head(5)).model_uri
             out["horizons"][str(H)] = {"test": res["test"], "val": res["val"], "degradation": degr,
                                       "hour_mean_min": {int(k): float(v) for k, v in hour_mean.items()},
                                       "train_mean_min": train_mean, "n_train": int(len(tr)),
@@ -242,24 +257,17 @@ def main() -> None:
                                       "min_coverage_for_model": min_coverage_for_model(degr)}
 
         run_id = mlflow.active_run().info.run_id
-        out.update({"run_id": run_id, "features": FEATURES, "levels": LEVELS, "thresholds_min": thresholds,
+        out.update({"run_id": run_id, "model_uris": model_uris, "features": FEATURES,
+                    "levels": LEVELS, "thresholds_min": thresholds,
                     "window_s": WINDOW_S, "references_s": {k: float(v) for k, v in ref.items()},
                     "typical_hourly": {int(k): float(v) for k, v in typical.items()},
                     "train_range": [train_days[0], train_days[-1]], "test_range": [test_days[0], test_days[-1]],
-                    "benchmark": list(BENCH)})
+                    "benchmark": list(BENCH), "train_days": len(train_days)})
         (Path(args.bundle_dir) / "meta.json").write_text(json.dumps(out, indent=1))
         mlflow.log_artifacts(args.bundle_dir, "bundle")
 
     if not args.no_history:
-        t = out["horizons"]["30"]["test"]
-        append_history({"model": "forecast_30_60", "run_id": run_id, "note": args.note,
-                        "train_range": [train_days[0], train_days[-1]],
-                        "train_days": len(train_days), "n_train": out["horizons"]["30"]["n_train"],
-                        "mae_model": round(t["mae_model"], 3),
-                        "mae_best_baseline": round(min(t["mae_persistence"], t["mae_hour_mean"]), 3),
-                        "mae_hour_mean": round(t["mae_hour_mean"], 3), "mae_persistence": round(t["mae_persistence"], 3),
-                        "warn_precision": round(t["warn_heavy"]["model"]["precision"], 3),
-                        "warn_recall": round(t["warn_heavy"]["model"]["recall"], 3)})
+        append_history(history_row(out, args.note))
 
     print(f"days: train {len(train_days)} ({train_days[0]}..{train_days[-1]}), val {len(val_days)}, "
           f"test/benchmark {len(test_days)} ({test_days[0]}..{test_days[-1]})")
@@ -273,7 +281,8 @@ def main() -> None:
             print(f"  heavy+ alarm {k:11s} precision {w['precision']:.2f}  recall {w['recall']:.2f}  "
                   f"(events {w['events']}, alarms {w['alarms']})")
         print("  degradation (model / persistence / hour-mean):",
-              {p: f"{m['mae_model']:.2f}/{m['mae_persistence']:.2f}/{m['mae_hour_mean']:.2f}" for p, m in h["degradation"].items()})
+              {p: f"{m['mae_model']:.2f}/{m['mae_persistence']:.2f}/{m['mae_hour_mean']:.2f}"
+               for p, m in h["degradation"].items()})
         print("  top features:", h["importance"])
 
 

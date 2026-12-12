@@ -1,12 +1,21 @@
-FROM python:3.14-slim
+FROM python:3.14-slim AS base
 
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
-
 COPY pyproject.toml ./
 COPY src ./src
-RUN pip install --no-cache-dir ".[api]" && useradd --create-home --uid 1000 app
-
-USER app
+RUN useradd --create-home --uid 1000 app
 ENV DATA_DIR=/data
+
+# training, promotion gate, daily monitoring (xgboost, mlflow, pyproj, h3)
+FROM base AS jobs
+RUN pip install --no-cache-dir ".[ml,geo]"
+USER app
+ENV MLFLOW_TRACKING_URI=sqlite:////data/mlflow/mlflow.db MLFLOW_DISABLE_AGENT_HINT=1
+CMD ["python", "-m", "airspace.pipeline", "--help"]
+
+# collector, archive importer, API + map (small image). Last stage = default target.
+FROM base AS app
+RUN pip install --no-cache-dir ".[api]"
+USER app
 CMD ["airspace-collector"]

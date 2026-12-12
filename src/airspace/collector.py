@@ -16,7 +16,7 @@ import threading
 import time
 from collections import Counter, deque
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from pathlib import Path
 
 import requests
@@ -194,7 +194,7 @@ class Collector:
         and the free Sentry plan has only one cron monitor (used by this collector). So the
         collector watches it: after IMPORT_DEADLINE_HOUR UTC, yesterday's manifest must exist,
         else log ERROR (-> Sentry issue), at most once per day."""
-        today = datetime.fromtimestamp(now, tz=timezone.utc)
+        today = datetime.fromtimestamp(now, tz=UTC)
         if today.hour < IMPORT_DEADLINE_HOUR:
             return
         yesterday = (today - timedelta(days=1)).strftime("%Y-%m-%d")

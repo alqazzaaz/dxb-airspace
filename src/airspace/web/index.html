@@ -104,6 +104,13 @@
         <table class="acc-table" id="acc-hist"></table>
       </details>
 
+      <details class="card reveal about acc" id="mon-card" hidden>
+        <summary>Daily model check</summary>
+        <p>Every morning the pipeline scores the model on yesterday's real landings (archive data) and checks
+          coverage and input drift. Quality is only judged on days with enough coverage.</p>
+        <table class="acc-table" id="mon-table"></table>
+      </details>
+
       <details class="card reveal about">
         <summary>How it works and how good it is</summary>
         <p><b>What is predicted.</b> When an arriving flight enters a 40 NM circle around DXB, the model predicts

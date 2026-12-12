@@ -291,3 +291,5 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .hold-ticks { display: flex; justify-content: space-between; font: 10px var(--mono); color: var(--dim); margin-top: 3px; }
 .hold-legend .fine { margin: 6px 0 0; }
 .acc-table .note-row td { color: var(--muted); font-size: 11px; padding-top: 0; }
+.acc-table .st-alert { color: var(--r3); }
+.acc-table .st-low { color: var(--muted); }

@@ -151,6 +151,16 @@ def build_replay(data_dir: Path, day: str, bundle: B.Bundle, fb: B.ForecastBundl
     }
 
 
+def write(rep: dict, out: Path, day: str) -> Path:
+    out.mkdir(parents=True, exist_ok=True)
+    f = out / f"{day}.json.gz"
+    tmp = f.with_suffix(".tmp")
+    with gzip.open(tmp, "wt", encoding="utf-8") as fh:
+        json.dump(rep, fh, separators=(",", ":"))
+    tmp.replace(f)          # atomic: the API never serves a half-written file
+    return f
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("day")
@@ -161,11 +171,7 @@ def main() -> None:
     args = ap.parse_args()
     bundle = B.load(args.bundle)
     rep = build_replay(Path(args.data_dir), args.day, bundle, B.load_forecast(args.forecast))
-    out = Path(args.out)
-    out.mkdir(parents=True, exist_ok=True)
-    f = out / f"{args.day}.json.gz"
-    with gzip.open(f, "wt", encoding="utf-8") as fh:
-        json.dump(rep, fh, separators=(",", ":"))
+    f = write(rep, Path(args.out), args.day)
     n_dots = sum(len(fr["dots"]) for fr in rep["frames"])
     print(f"{f}: {len(rep['frames'])} frames, {n_dots} dots, {f.stat().st_size / 1e6:.1f} MB, "
           f"in_training_range={rep['in_training_range']}, day_stats={rep['day_stats']}")

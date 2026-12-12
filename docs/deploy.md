@@ -73,6 +73,30 @@ Create `~/airspace/.backup.env` (by hand, chmod 600) with the B2 key (see backup
 sudo systemctl enable --now airspace-backup.timer  # daily from then on
 ```
 
+## 7. ML pipeline (daily monitoring + retraining with a promotion gate)
+
+Image target `jobs` (xgboost, mlflow, pyproj, h3); the app image stays small.
+
+```bash
+docker compose --profile jobs build jobs
+mkdir -p data/mlflow
+sudo cp scripts/server/airspace-pipeline.{service,timer} /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now airspace-pipeline.timer
+```
+
+Daily at 07:30 UTC (after the 06:00 import), under the shared import lock:
+1. refresh the per-day arrivals cache (data/derived/days/v<N>/), rebuild the training tables;
+2. monitor yesterday: coverage, model vs baselines on the real landings, input drift (PSI)
+   -> data/monitoring/DAY.json, Sentry warning only on real problems at sufficient coverage;
+3. retrain only if the eligible (full-coverage, pre-benchmark) days or the feature code changed; the
+   challenger replaces the champion only if it is not worse on the frozen benchmark
+   (history.jsonl row with promoted true/false, MLflow registry alias "champion");
+   after a promotion: learning curve + replay files rebuilt.
+
+By hand: `docker compose run --rm jobs python -m airspace.pipeline retrain --force --note "why"`.
+MLflow UI on the server (through the SSH tunnel): `docker compose run --rm -p 127.0.0.1:5000:5000 jobs
+mlflow ui --backend-store-uri sqlite:////data/mlflow/mlflow.db --host 0.0.0.0`.
+
 ## Everyday commands (on the server, in ~/airspace)
 
 ```bash

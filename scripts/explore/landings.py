@@ -5,7 +5,13 @@ after having been above 5000 ft since its last such event.
 
 Usage (archive, on server):  (curl aa; curl ab) | python3 landings.py archive airlines.csv DAY_START_UTC
 """
-import csv, gzip, json, math, re, sys, tarfile
+import csv
+import gzip
+import json
+import math
+import re
+import sys
+import tarfile
 from collections import Counter
 
 AIRPORTS = {"DXB": (25.2528, 55.3644), "DWC": (24.8964, 55.1614), "SHJ": (25.3286, 55.5172)}

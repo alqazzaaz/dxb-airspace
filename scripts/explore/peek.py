@@ -1,5 +1,8 @@
 """Read a readsb globe_history tar stream from stdin; print structure of the first few trace files."""
-import gzip, json, sys, tarfile, zlib
+import gzip
+import json
+import sys
+import tarfile
 
 tf = tarfile.open(fileobj=sys.stdin.buffer, mode="r|")
 shown = 0

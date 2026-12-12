@@ -1,6 +1,5 @@
 import gzip
 import io
-import json
 import tarfile
 from collections import Counter
 

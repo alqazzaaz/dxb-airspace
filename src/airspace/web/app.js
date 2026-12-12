@@ -659,6 +659,19 @@ function drawAcc() {
       : `It only pulls clearly ahead of the typical value of the hour after about a month of data.`);
 }
 
+function renderMonitoring(d) {
+  const reps = d?.reports ?? [];
+  if (!reps.length) return;
+  $("mon-card").hidden = false;
+  const st = r => r.status === "ok" ? "OK" : r.status === "alert" ? "Alert" : "Low coverage";
+  const pf = r => r.per_flight ? `${r.per_flight.mae_model.toFixed(1)} <span class="muted">/ ${r.per_flight.mae_hour_mean.toFixed(1)}</span>` : "–";
+  $("mon-table").innerHTML = `<caption>Error: model / typical value of the hour (min)</caption>` +
+    `<tr><th>Day</th><th>Coverage</th><th>Error</th><th>Status</th></tr>` +
+    reps.map(r => `<tr title="${esc((r.alerts || []).join("; "))}"><td>${r.day.slice(5)}</td>` +
+      `<td>${r.coverage != null ? Math.round(r.coverage * 100) + "%" : "–"}</td><td>${pf(r)}</td>` +
+      `<td class="st-${esc(r.status.split(" ")[0])}">${st(r)}</td></tr>`).join("");
+}
+
 const esc = v => String(v ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
 function renderAccuracy() {
@@ -688,6 +701,7 @@ function renderAccuracy() {
 // ---------------------------------------------------------------- init
 (async () => {
   meta = await (await fetch("api/meta")).json();
+  fetch("api/monitoring?days=14").then(r => r.json()).then(renderMonitoring).catch(() => {});
   fetch("api/accuracy").then(r => r.json()).then(d => { acc = d; renderAccuracy(); }).catch(() => {});
   resizeSky();
   drawGeometry();

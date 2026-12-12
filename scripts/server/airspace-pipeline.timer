@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily ML pipeline (after the 06:00 UTC archive import has delivered yesterday)
+
+[Timer]
+OnCalendar=*-*-* 07:30:00 UTC
+RandomizedDelaySec=5m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

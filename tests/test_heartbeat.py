@@ -6,6 +6,7 @@ from airspace.airlines import AirlineFilter
 from airspace.collector import Collector, Config
 from airspace.opensky import Bbox
 from sentry_sdk.crons.consts import MonitorStatus
+from datetime import UTC
 
 
 def make_collector(tmp_path: Path, dsn: str | None = "https://k@o1.ingest.sentry.io/1") -> Collector:
@@ -53,10 +54,10 @@ def test_failures_escalate_to_error_sparingly(tmp_path, caplog):
 
 
 def test_missing_import_alerts_once_after_deadline(tmp_path, caplog):
-    from datetime import datetime, timezone
+    from datetime import datetime
     c = make_collector(tmp_path)
-    before = datetime(2026, 12, 10, 17, 0, tzinfo=timezone.utc).timestamp()
-    after = datetime(2026, 12, 10, 18, 5, tzinfo=timezone.utc).timestamp()
+    before = datetime(2026, 12, 10, 17, 0, tzinfo=UTC).timestamp()
+    after = datetime(2026, 12, 10, 18, 5, tzinfo=UTC).timestamp()
     with caplog.at_level(logging.ERROR, logger="collector"):
         c.check_import_freshness(before)
         assert not caplog.records
@@ -66,12 +67,12 @@ def test_missing_import_alerts_once_after_deadline(tmp_path, caplog):
 
 
 def test_present_import_does_not_alert(tmp_path, caplog):
-    from datetime import datetime, timezone
+    from datetime import datetime
     (tmp_path / "adsblol" / "manifest").mkdir(parents=True)
     (tmp_path / "adsblol" / "manifest" / "2026-12-09.json").write_text("{}")
     c = make_collector(tmp_path)
     with caplog.at_level(logging.ERROR, logger="collector"):
-        c.check_import_freshness(datetime(2026, 12, 10, 19, 0, tzinfo=timezone.utc).timestamp())
+        c.check_import_freshness(datetime(2026, 12, 10, 19, 0, tzinfo=UTC).timestamp())
     assert not caplog.records
 
 

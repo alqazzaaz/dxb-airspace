@@ -13,7 +13,7 @@ import json
 import os
 import re
 from contextlib import asynccontextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, UTC
 from importlib import resources
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -96,6 +96,13 @@ def api_accuracy() -> dict:
     }
 
 
+@app.get("/api/monitoring")
+def api_monitoring(days: int = 30) -> dict:
+    """Daily monitoring reports (airspace.monitor): coverage, model vs baselines on real outcomes, drift."""
+    files = sorted((DATA_DIR / "monitoring").glob("*.json"))[-max(1, min(days, 120)):]
+    return {"reports": [json.loads(f.read_text()) for f in reversed(files)]}
+
+
 @app.get("/api/holding-areas")
 def api_holding_areas():
     """H3 hexagons with holding minutes per day (airspace.trajectory): anonymous aggregate over many days."""
@@ -125,7 +132,7 @@ def api_replay(day: str, request: Request) -> Response:
 def coverage_estimate(m: dict) -> tuple[float | None, str | None]:
     """Yesterday's measured coverage: DXB landings in the imported archive / typical full-coverage day."""
     typical_day = sum(m["typical_hourly"].values())
-    today = datetime.now(timezone.utc).date()
+    today = datetime.now(UTC).date()
     for back in range(1, 4):
         d = (today - timedelta(days=back)).isoformat()
         f = DATA_DIR / "adsblol" / "manifest" / f"{d}.json"

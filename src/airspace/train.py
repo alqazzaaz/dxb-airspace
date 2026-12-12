@@ -18,7 +18,8 @@ Steps:
 
 import argparse
 import json
-from datetime import datetime, timezone
+import os
+from datetime import datetime, UTC
 from pathlib import Path
 
 import mlflow
@@ -30,7 +31,8 @@ from airspace import features as F
 
 DUBAI_TZ = "Asia/Dubai"
 BENCH = ("2025-12-21", "2025-12-31")     # frozen benchmark (test) days; never change, never train on
-HISTORY = Path("data/models/history.jsonl")
+DATA_DIR = Path(os.environ.get("DATA_DIR", "data"))
+HISTORY = DATA_DIR / "models" / "history.jsonl"
 
 
 def mae(y, p):
@@ -55,7 +57,7 @@ def split_days(days: list[str], val_frac: float = 0.15, bench=BENCH) -> tuple[li
     return before[:-n_val], before[-n_val:], test
 
 
-TRAJ = "data/derived/arrivals_traj_dxb.parquet"
+TRAJ = str(DATA_DIR / "derived" / "arrivals_traj_dxb.parquet")
 
 
 def full_coverage_arrivals(arrivals: str, data_dir: Path, min_coverage: int,
@@ -111,15 +113,51 @@ def fit(arr: pd.DataFrame, train_days, val_days, test_days) -> dict:
             "test": evaluate(te, model, hour_mean, train_mean), "val": evaluate(va, model, hour_mean, train_mean)}
 
 
+def feature_profile(X: pd.DataFrame, features: list[str], bins: int = 10) -> dict:
+    """Decile edges + share per bin of each training feature: the reference for drift (PSI) checks."""
+    prof = {}
+    for f in features:
+        v = X[f].dropna().to_numpy(float)
+        if len(v) < 50:
+            continue
+        edges = np.unique(np.quantile(v, np.linspace(0, 1, bins + 1)[1:-1]))
+        counts = np.bincount(np.searchsorted(edges, v, side="right"), minlength=len(edges) + 1)
+        prof[f] = {"edges": edges.round(4).tolist(), "share": (counts / counts.sum()).round(5).tolist(),
+                   "missing": float(X[f].isna().mean())}
+    return prof
+
+
+def psi(profile: dict, v) -> float:
+    """Population stability index of values v against a training profile (0 = same distribution).
+    Rule of thumb (convention, not a law): < 0.1 stable, 0.1-0.25 moderate shift, > 0.25 large shift."""
+    v = np.asarray(v, float)
+    v = v[np.isfinite(v)]
+    if not len(v):
+        return float("nan")
+    edges, ref = np.asarray(profile["edges"]), np.asarray(profile["share"])
+    cur = np.bincount(np.searchsorted(edges, v, side="right"), minlength=len(ref)) / len(v)
+    ref, cur = np.clip(ref, 1e-4, None), np.clip(cur, 1e-4, None)
+    return float(np.sum((cur - ref) * np.log(cur / ref)))
+
+
+def history_row(meta: dict, note: str = "", **extra) -> dict:
+    """One model-history line from a per-flight bundle meta (scored on the frozen benchmark)."""
+    t = meta["test"]
+    return {"model": "per_flight", "run_id": meta["run_id"], "note": note, "train_range": meta["train_range"],
+            "train_days": meta.get("train_days"), "n_train": meta.get("n_train"), "mae_model": round(t["mae_model"], 3),
+            "mae_best_baseline": round(min(t["mae_persistence"], t["mae_hour_mean"]), 3),
+            "mae_hour_mean": round(t["mae_hour_mean"], 3), "mae_persistence": round(t["mae_persistence"], 3), **extra}
+
+
 def append_history(row: dict, path: Path = HISTORY) -> None:
     """One line per production training run, scored on the frozen benchmark."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    row = {"trained_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%MZ"), "benchmark": list(BENCH), **row}
+    row = {"trained_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%MZ"), "benchmark": list(BENCH), **row}
     with path.open("a", encoding="utf-8") as f:
         f.write(json.dumps(row) + "\n")
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--data-dir", default="data")
     ap.add_argument("--arrivals", default="data/derived/arrivals_dxb.parquet")
@@ -129,7 +167,7 @@ def main() -> None:
     ap.add_argument("--bundle-dir", default="data/models/latest")
     ap.add_argument("--note", default="", help="what changed in this run (shown in the model history)")
     ap.add_argument("--no-history", action="store_true", help="do not append to the model history")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
     data_dir = Path(args.data_dir)
 
     arr, days = full_coverage_arrivals(args.arrivals, data_dir, args.min_coverage)
@@ -168,7 +206,7 @@ def main() -> None:
 
         imp = pd.Series(model.feature_importances_, index=F.FEATURES).sort_values(ascending=False)
         mlflow.log_dict(imp.round(4).to_dict(), "feature_importance.json")
-        mlflow.xgboost.log_model(model, name="model", input_example=te[F.FEATURES].head(5))
+        logged = mlflow.xgboost.log_model(model, name="model", input_example=te[F.FEATURES].head(5))
 
         # serving bundle: everything the API needs to reproduce features + predictions
         run_id = mlflow.active_run().info.run_id
@@ -176,25 +214,22 @@ def main() -> None:
         bundle.mkdir(parents=True, exist_ok=True)
         model.save_model(bundle / "model.json")
         (bundle / "meta.json").write_text(json.dumps({
-            "run_id": run_id, "features": F.FEATURES,
+            "run_id": run_id, "model_uri": logged.model_uri, "features": F.FEATURES,
             "references_s": {k: float(v) for k, v in ref.items()},
             "typical_hourly": {int(k): float(v) for k, v in typical.items()},
             "hour_mean_min": {int(k): float(v) for k, v in hour_mean.items()},
             "train_mean_min": train_mean,
             "train_range": [train_days[0], train_days[-1]], "test_range": [test_days[0], test_days[-1]],
-            "benchmark": list(BENCH),
+            "benchmark": list(BENCH), "train_days": len(train_days), "n_train": int(len(tr)),
+            "train_day_list": list(train_days),
+            "feature_profile": feature_profile(tr, F.FEATURES),
             "test": res["test"], "degradation": {str(p): m for p, m in degr.items()},
             "min_coverage_for_model": min_coverage_for_model(degr),
         }, indent=1))
         mlflow.log_artifacts(str(bundle), "bundle")
 
     if not args.no_history:
-        t = res["test"]
-        append_history({"model": "per_flight", "run_id": run_id, "note": args.note,
-                        "train_range": [train_days[0], train_days[-1]],
-                        "train_days": len(train_days), "n_train": int(len(tr)), "mae_model": round(t["mae_model"], 3),
-                        "mae_best_baseline": round(min(t["mae_persistence"], t["mae_hour_mean"]), 3),
-                        "mae_hour_mean": round(t["mae_hour_mean"], 3), "mae_persistence": round(t["mae_persistence"], 3)})
+        append_history(history_row(json.loads((bundle / "meta.json").read_text()), args.note))
 
     print(f"days: train {len(train_days)} ({train_days[0]}..{train_days[-1]}), val {len(val_days)}, "
           f"test/benchmark {len(test_days)} ({test_days[0]}..{test_days[-1]})")

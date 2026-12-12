@@ -12,3 +12,8 @@ grep -h 'day failed\|import failed\|disk nearly' backfill.log | tail -5
 tail -n 3 backfill.log | cut -c1-220
 echo "== import timer"; systemctl list-timers airspace-import.timer --no-pager | sed -n 2p
 echo "== collector last 24h"; bash log-summary.sh 24h | head -2
+echo "== ML pipeline (timer, last run, last monitoring report, last history rows)"
+systemctl list-timers airspace-pipeline.timer --no-pager | sed -n 2p
+journalctl -u airspace-pipeline.service --no-pager -n 3 -o cat 2>/dev/null | cut -c1-200
+ls data/monitoring 2>/dev/null | tail -1
+tail -2 data/models/history.jsonl 2>/dev/null | cut -c1-220

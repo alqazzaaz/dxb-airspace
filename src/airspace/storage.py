@@ -7,7 +7,7 @@ Files are written to a temp name and renamed, so a crash never leaves a half-wri
 import os
 import uuid
 from collections import defaultdict
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 
 import pyarrow as pa
@@ -60,7 +60,7 @@ SCHEMAS = {"states": STATES_SCHEMA, "polls": POLLS_SCHEMA, "dropped_prefixes": D
 
 
 def utc_date(ts: int) -> str:
-    return datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%d")
+    return datetime.fromtimestamp(ts, tz=UTC).strftime("%Y-%m-%d")
 
 
 class ParquetBuffer:
@@ -78,7 +78,7 @@ class ParquetBuffer:
 
     def flush(self, now: int) -> list[Path]:
         written = []
-        stamp = datetime.fromtimestamp(now, tz=timezone.utc).strftime("%H%M%S")
+        stamp = datetime.fromtimestamp(now, tz=UTC).strftime("%H%M%S")
         for table, rows in self._rows.items():
             if not rows:
                 continue

@@ -1,6 +1,7 @@
 services:
   collector:
     build: .
+    image: airspace-app       # one image for collector, API and importer (saves disk)
     restart: unless-stopped
     env_file: .env            # OPENSKY_CLIENT_ID / OPENSKY_CLIENT_SECRET (never committed)
     environment:
@@ -22,6 +23,7 @@ services:
   # Going public (domain, HTTPS, disclaimer check, OpenSky/adsb.lol notices) is a separate decision.
   api:
     build: .
+    image: airspace-app       # one image for collector, API and importer (saves disk)
     restart: unless-stopped
     env_file: .env              # optional ADSBLOL_API_KEY (90 s polling instead of 180 s)
     environment:
@@ -43,6 +45,7 @@ services:
   #   docker compose run --rm importer airspace-import-adsblol --recent 3
   importer:
     build: .
+    image: airspace-app       # one image for collector, API and importer (saves disk)
     profiles: ["jobs"]          # never started by `docker compose up`
     env_file: .env              # only SENTRY_DSN is used
     environment:
@@ -51,3 +54,21 @@ services:
       - ./data:/data
     mem_limit: 768m             # 512m OOM-killed a few days (2026-10-17, 2026-11-02)
     command: ["airspace-import-adsblol", "--recent", "3"]
+
+  # ML pipeline: feature cache refresh, daily monitoring, retrain-if-new-data + promotion gate.
+  # One-shot job started by the systemd timer (scripts/server/airspace-pipeline.*) or by hand:
+  #   docker compose run --rm jobs python -m airspace.pipeline daily
+  jobs:
+    build:
+      context: .
+      target: jobs              # xgboost, mlflow, pyproj, h3 (the app image stays small)
+    image: airspace-jobs
+    profiles: ["jobs"]
+    env_file: .env              # only SENTRY_DSN is used (monitoring alerts)
+    environment:
+      DATA_DIR: /data
+    volumes:
+      - ./data:/data
+    working_dir: /data/mlflow   # MLflow sqlite db + artifacts live here, next to the data
+    mem_limit: 900m
+    command: ["python", "-m", "airspace.pipeline", "daily"]

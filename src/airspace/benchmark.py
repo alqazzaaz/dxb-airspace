@@ -11,7 +11,7 @@ Writes data/models/learning_curve.json (served by the API, drawn on the map page
 
 import argparse
 import json
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 
 import mlflow
@@ -21,14 +21,14 @@ from airspace import forecast as FC
 from airspace.train import BENCH, fit, full_coverage_arrivals, split_days
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--data-dir", default="data")
     ap.add_argument("--arrivals", default="data/derived/arrivals_dxb.parquet")
     ap.add_argument("--min-coverage", type=int, default=550)
     ap.add_argument("--sizes", type=int, nargs="+", default=[7, 14, 21, 28, 35, 45])
     ap.add_argument("--out", default="data/models/learning_curve.json")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
     arr, days = full_coverage_arrivals(args.arrivals, Path(args.data_dir), args.min_coverage)
     _, _, bench_days = split_days(days)
@@ -67,7 +67,7 @@ def main() -> None:
                   f"(hour-mean {pf['mae_hour_mean']:.2f}, persistence {pf['mae_persistence']:.2f}) | "
                   f"forecast 30 min {fc['mae_model']:.2f} (hour-mean {fc['mae_hour_mean']:.2f})")
 
-    out = {"generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%MZ"), "benchmark": list(BENCH),
+    out = {"generated_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%MZ"), "benchmark": list(BENCH),
            "benchmark_days": len(bench_days), "points": points}
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
     Path(args.out).write_text(json.dumps(out, indent=1))

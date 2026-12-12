@@ -26,7 +26,7 @@ import tarfile
 import time
 from collections import Counter
 from collections.abc import Iterator
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, UTC
 from pathlib import Path
 from typing import IO
 
@@ -184,9 +184,9 @@ def import_day(day: date, data_dir: Path, bbox: Bbox, airline_filter: AirlineFil
     tmp = out_dir / ".part-0.parquet.tmp"
     stream = ConcatStream(session, urls)
     dropped, events = Counter(), Counter()
-    n_files = n_bbox = n_aircraft = n_rows = 0
+    n_files = n_aircraft = n_rows = 0
     buf: list[dict] = []
-    day0 = datetime(day.year, day.month, day.day, tzinfo=timezone.utc).timestamp()
+    day0 = datetime(day.year, day.month, day.day, tzinfo=UTC).timestamp()
     with pq.ParquetWriter(tmp, TRACE_SCHEMA, compression="zstd") as writer:
         for trace in iter_traces(stream):
             n_files += 1
@@ -216,7 +216,7 @@ def import_day(day: date, data_dir: Path, bbox: Bbox, airline_filter: AirlineFil
         "events": dict(sorted(events.items())),
         "dropped_prefix_points": dict(dropped.most_common(30)),
         "seconds": round(time.time() - started),
-        "imported_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "imported_at": datetime.now(UTC).isoformat(timespec="seconds"),
     }
     manifest.parent.mkdir(parents=True, exist_ok=True)
     mtmp = manifest.with_suffix(".tmp")
@@ -228,7 +228,7 @@ def import_day(day: date, data_dir: Path, bbox: Bbox, airline_filter: AirlineFil
 
 def parse_days(args: argparse.Namespace) -> list[date]:
     if args.recent:
-        today = datetime.now(timezone.utc).date()
+        today = datetime.now(UTC).date()
         return [today - timedelta(days=i) for i in range(args.recent, 0, -1)]
     if args.range:
         a, b = (date.fromisoformat(x) for x in args.range)
