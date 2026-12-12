@@ -14,8 +14,9 @@ When an arriving aircraft enters a 40 NM ring around Dubai International (DXB), 
 many minutes **longer than an unimpeded approach** it will need until touchdown. A second model warns
 30 minutes ahead when the arrival flow is about to become congested. Both run as a service with a map
 that replays held-out days with the model's predictions, plus daily model monitoring and automatic, gated
-retraining. The live view shows current traffic (delayed 5 min), estimated coverage and the typical value
-for the hour; live per-flight predictions are not built yet.
+retraining. The live view shows current traffic (delayed 5 min) with a per-flight prediction for each
+aircraft inside the ring, made by a separate live model (see *Live predictions*), but only when yesterday's
+data passed the data-quality check.
 
 The target is a standard aviation KPI, not an invented one: EUROCONTROL's **Additional ASMA time**
 (ICAO GANP **KPI08**, "additional time in terminal airspace"). It measures arrival queuing in the
@@ -65,6 +66,21 @@ never retrained on 2026) scored on 145 days of Jul – Dec 2026:
 
 All errors are lower because there was less waiting in 2026 (5.4 extra minutes per arrival on average);
 the fair comparison is the improvement over the simple rules, which stays at the 2025 level (42–46 %).
+
+**Live predictions.** The live feed is much coarser than the archive: one position per aircraft every
+3 minutes instead of every few seconds, and touchdowns are often not seen. So the live map uses its own
+model. It is trained on the archive *thinned to what the live feed would have shown*, computes its inputs
+exactly as the live service does, and still learns the precise label from the full archive. A second small
+model decides whether an aircraft in the ring is a DXB arrival (and not, say, landing at Sharjah); only those
+get a prediction. Simulated on the report days and on 2026:
+
+| Live model (3-min positions) | Model MAE | Best simple rule | DXB arrivals among shown predictions |
+|---|---|---|---|
+| Report days, Dec 2025 (5,761 arrivals) | **2.82** | 4.50 (persistence) | 99 % |
+| Jul – Dec 2026 (46,302 arrivals) | **1.70** | 2.81 (persistence) | 93 % |
+
+These are simulations on archived data. The real live predictions are logged privately on the server and
+checked every day against the next day's archive (the "Daily model check" card on the page).
 
 **Learning curve** (scored on the selection period): 7 training days 3.39 min, 30 days 2.60, 60 days 2.56,
 133 days 2.52. It flattens after about two months, so more of the same kind of data helps little.
@@ -170,6 +186,8 @@ not exist; they are simply missing.
   denylist drops military, government, VIP, private and training flights before anything is written.
 - Raw data is **not** in this repository. The page shows anonymous, rounded positions only, with the live
   view delayed by 5 minutes.
+- Live predictions are logged on the server for the daily accuracy check (aircraft address, times,
+  predicted minutes). This log is never published and is deleted after 14 days.
 
 ## Run it
 
@@ -177,7 +195,7 @@ not exist; they are simply missing.
 pip install -e ".[ml,geo,api,dev]"
 airspace-import-adsblol --range 2025-11-01 2025-12-31   # ~4 min and ~15 MB per day
 python -m airspace.pipeline refresh            # labels + trajectory cache
-python -m airspace.train && python -m airspace.forecast
+python -m airspace.train && python -m airspace.forecast && python -m airspace.train_live
 python -m airspace.replay 2025-12-30
 uvicorn airspace.api:app                        # http://localhost:8000
 pytest
@@ -193,6 +211,7 @@ src/airspace/
   adsblol_archive.py  importer (archive -> Parquet)     collector.py / live.py  OpenSky / adsb.lol live
   events.py, labels.py  landing detection, ASMA labels    trajectory.py  path length, holding, H3
   features.py, forecast.py, train.py, tune.py, benchmark.py  models and evaluation
+  livetrack.py, train_live.py, liveserve.py  live engine, live model, live predictions
   pipeline.py, monitor.py  retraining, gate, registry, monitoring
   api.py, replay.py, web/  service and map
 ```
