@@ -20,6 +20,8 @@ from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field
+
+from airspace.coverage import day_quality
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
@@ -171,24 +173,21 @@ def api_hit(h: Hit, request: Request) -> Response:
     return Response(status_code=204)
 
 
-def coverage_estimate(m: dict) -> tuple[float | None, str | None]:
-    """Yesterday's measured coverage: DXB landings in the imported archive / typical full-coverage day."""
-    typical_day = sum(m["typical_hourly"].values())
+def coverage_estimate() -> dict | None:
+    """Data quality of the most recent processed day (see airspace.coverage)."""
     today = datetime.now(UTC).date()
     for back in range(1, 4):
-        d = (today - timedelta(days=back)).isoformat()
-        f = DATA_DIR / "adsblol" / "manifest" / f"{d}.json"
-        if f.exists():
-            landings = json.loads(f.read_text())["events"].get("DXB_landings", 0)
-            return min(1.0, landings / typical_day), d
-    return None, None
+        q = day_quality(DATA_DIR, (today - timedelta(days=back)).isoformat())
+        if q:
+            return q
+    return None
 
 
 @app.get("/api/live")
 def api_live() -> dict:
     m = meta()
     snaps = poller.delayed() if poller else []
-    cov, cov_day = coverage_estimate(m)
+    q = coverage_estimate()
     hour = datetime.now(DUBAI).hour
     baseline = m["hour_mean_min"].get(str(hour), m["train_mean_min"])
     return {
@@ -196,8 +195,8 @@ def api_live() -> dict:
         "snapshots": [{"t": t, "dots": d} for t, d in snaps],
         "delay_s": DELAY_S, "poll_s": poller.poll_s if poller else None,
         "last_error": poller.last_error if poller else "live polling disabled",
-        "coverage": cov, "coverage_day": cov_day,
-        "model_usable": cov is not None and cov >= m["min_coverage_for_model"],
+        "quality": q,
+        "model_usable": bool(q and q["enough"]),
         "baseline_min": round(baseline, 1), "hour": hour,
     }
 

@@ -1,7 +1,8 @@
 """Daily model monitoring on yesterday's real outcomes (the archive import delivers them each morning).
 
 For day D (all arrivals that landed on D, labels from the full-day archive):
-- coverage: DXB landings seen / typical full-coverage day (how much of the traffic the receivers saw)
+- quality: landings seen and the share of arrivals tracked completely (airspace.coverage)
+- coverage: DXB landings seen / typical 2025 full-coverage day (kept for reference)
 - quality: the champion per-flight model, predicted exactly as at ring entry, vs the hour-of-day and
   persistence baselines; the 30-min forecast at every 15-min issue time vs the hour-of-day baseline
 - drift: PSI of every model input vs its training distribution (bundle meta "feature_profile")
@@ -14,11 +15,10 @@ Drift is split in two (one day vs the training distribution):
     (that is what the model predicts), so they are reported, not alerted.
   Calendar and one-hot inputs (weekday, hour, sector, runway direction) are skipped: one day cannot match
   a multi-week distribution there.
-Alerts (Sentry warning, only if SENTRY_DSN is set) when coverage is high enough for the model to be
-trusted (>= min_coverage_for_model from the degradation experiment) AND
-  - the model does not beat the hour-of-day baseline on that day, or
-  - all DATA_DRIFT inputs have PSI > PSI_LARGE.
-Low coverage alone is expected (public receiver network) and is reported, not alerted.
+Alert (Sentry warning, only if SENTRY_DSN is set) when the day has enough data (airspace.coverage:
+enough landings AND complete tracks) and the model does not beat the hour-of-day baseline on that day.
+Drift is reported only: with complete tracks, fewer entries mean less traffic, not a collection problem
+(2026 traffic is lower than 2025). Too little data is expected (public receivers) and reported, not alerted.
 Output: data/monitoring/D.json (aggregates only, no identifiers), served by /api/monitoring.
 """
 
@@ -34,6 +34,7 @@ from airspace import arrivals as A
 from airspace import bundle as B
 from airspace import features as F
 from airspace import forecast as FC
+from airspace import coverage as C
 from airspace.train import day_coverage, mae, psi
 
 PSI_LARGE = 0.25        # common rule of thumb for a large distribution shift (convention)
@@ -64,6 +65,7 @@ def evaluate_day(base: Path, day: str, pf: B.Bundle, fb: B.ForecastBundle) -> di
     report = {"day": day, "model_run_id": pf.meta["run_id"], "forecast_run_id": fb.meta["run_id"],
               "dxb_landings": landings, "coverage": round(landings / typical_day, 3) if typical_day else None,
               "min_coverage_for_model": pf.meta.get("min_coverage_for_model")}
+    report["quality"] = C.day_quality(base, day)
     if arr.empty:
         return {**report, "status": "no data"}
     arr = F.add_trajectory(F.add_combo(arr), None)
@@ -96,7 +98,10 @@ def evaluate_day(base: Path, day: str, pf: B.Bundle, fb: B.ForecastBundle) -> di
         report["forecast_30"] = {"n": int(ok.sum()), "mae_model": round(mae(yv[ok], pred), 3),
                                  "mae_hour_mean": round(mae(yv[ok], base_pred), 3)}
 
-    trusted = report["coverage"] is not None and report["coverage"] >= (report["min_coverage_for_model"] or 1)
+    # Enough data = enough landings AND complete tracks (airspace.coverage). Landings / a typical 2025 day is
+    # kept in the report for reference, but it also drops when fewer flights fly (2026), so it no longer
+    # decides whether the day is judged.
+    trusted = bool(report["quality"] and report["quality"]["enough"])
     alerts = []
     p = report.get("per_flight")
     if trusted and p and p["mae_model"] >= p["mae_hour_mean"]:
@@ -105,10 +110,9 @@ def evaluate_day(base: Path, day: str, pf: B.Bundle, fb: B.ForecastBundle) -> di
     large = sorted(f for f, v in ps.items() if v == v and v > PSI_LARGE)
     data_drift = bool(ps) and all(ps.get(f, 0) > PSI_LARGE for f in DATA_DRIFT)
     report["drift"] = {"data": data_drift, "condition_shift": [f for f in large if f not in DATA_DRIFT]}
-    if trusted and data_drift:
-        alerts.append("data drift: arrival-demand inputs "
-                      + ", ".join(f"{f} PSI {ps[f]}" for f in DATA_DRIFT) + " (missing data or pipeline bug?)")
-    report["status"] = ("alert" if alerts else "ok") if trusted else "low coverage (quality not judged)"
+    # Data drift is reported, not alerted: on a day with complete tracks, fewer entries mean less traffic
+    # (a real change), not a collection problem. Collection problems are caught by the quality check.
+    report["status"] = ("alert" if alerts else "ok") if trusted else "too little data (quality not judged)"
     report["alerts"] = alerts
     return report
 

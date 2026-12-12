@@ -502,7 +502,7 @@ async function refreshLive() {
   const keep = [...live.snaps.keys()].sort((a, b) => a - b).slice(-6);
   for (const t of [...live.snaps.keys()]) if (!keep.includes(t)) live.snaps.delete(t);
 
-  $("status-label").textContent = "Typical delay at this hour";
+  $("status-label").textContent = "Typical extra time at this hour";
   const L = setLevel("level-text", "level-swatch", d.baseline_min);
   $("trend").textContent = "";
   $("status-lead").textContent = `At ${String(d.hour).padStart(2, "0")}:00 Dubai time, arrivals typically need about ` +
@@ -512,15 +512,16 @@ async function refreshLive() {
   $("fc-lead").textContent = "Not available in live mode yet: the forecast needs live landing data, which is planned.";
   $("outlook-card").classList.remove("alert");
   $("outlook-label").textContent = "Early warning · next 30–60 min";
-  const cov = d.coverage == null ? "unknown" : `${Math.round(d.coverage * 100)}%`;
+  const q = d.quality;
   const card = $("coverage-card");
   card.hidden = false;
   card.classList.toggle("warn", !d.model_usable);
-  card.textContent = d.model_usable
-    ? `The public receiver network saw about ${cov} of DXB arrivals yesterday (${d.coverage_day}). Live model predictions are planned; until then this is the typical value for the hour.`
-    : `The public receiver network saw only about ${cov} of DXB arrivals yesterday (${d.coverage_day ?? "n/a"}). ` +
-      `Below ${Math.round(meta.model.min_coverage_for_model * 100)}% the model was not better than simple baselines in testing, so live mode shows the typical value for the hour. ` +
-      `The map shows only the aircraft the network can see.` + (d.last_error ? ` Last poll: ${d.last_error}.` : "");
+  const seen = q ? `Yesterday (${q.day}) the public receivers saw ${q.landings} DXB landings, ` +
+    `and ${Math.round(q.complete_share * 100)}% of arrivals were tracked completely. ` : "No recent data check available. ";
+  card.textContent = seen + (d.model_usable
+    ? "That is enough data for the model, but live predictions are not built yet, so this is the typical value for the hour."
+    : "That is too little data for reliable predictions, so live mode shows the typical value for the hour.") +
+    " The map shows only the aircraft the receivers can see." + (d.last_error ? ` Last poll: ${d.last_error}.` : "");
   if (!d.snapshots.length) $("status-sub").textContent += " Waiting for the first delayed aircraft snapshot…";
 }
 
@@ -675,12 +676,12 @@ function renderMonitoring(d) {
   const reps = d?.reports ?? [];
   if (!reps.length) return;
   $("mon-card").hidden = false;
-  const st = r => r.status === "ok" ? "OK" : r.status === "alert" ? "Alert" : "Low coverage";
+  const st = r => r.status === "ok" ? "OK" : r.status === "alert" ? "Alert" : "Too little data";
   const pf = r => r.per_flight ? `${r.per_flight.mae_model.toFixed(1)} <span class="muted">/ ${r.per_flight.mae_hour_mean.toFixed(1)}</span>` : "–";
   $("mon-table").innerHTML = `<caption>Error: model / typical value of the hour (min)</caption>` +
-    `<tr><th>Day</th><th>Coverage</th><th>Error</th><th>Status</th></tr>` +
+    `<tr><th>Day</th><th title="DXB landings seen · share of arrivals tracked completely">Data</th><th>Error</th><th>Status</th></tr>` +
     reps.map(r => `<tr title="${esc((r.alerts || []).join("; "))}"><td>${r.day.slice(5)}</td>` +
-      `<td>${r.coverage != null ? Math.round(r.coverage * 100) + "%" : "–"}</td><td>${pf(r)}</td>` +
+      `<td>${r.quality ? `${r.quality.landings} · ${Math.round(r.quality.complete_share * 100)}%` : "–"}</td><td>${pf(r)}</td>` +
       `<td class="st-${esc(r.status.split(" ")[0])}">${st(r)}</td></tr>`).join("");
 }
 
