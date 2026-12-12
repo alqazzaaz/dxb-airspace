@@ -69,10 +69,18 @@ def load_forecast(path: str | Path = "data/models/forecast") -> ForecastBundle:
 
 @dataclass
 class LiveBundle:
-    """Written by airspace.train_live: extra-time model on live-feed inputs + "is it a DXB arrival?" model."""
-    model: xgb.XGBRegressor
-    dest: xgb.XGBClassifier
+    """Written by airspace.train_live: extra-time model on live-feed inputs + "is it a DXB arrival?" model.
+    Plain Boosters (no scikit-learn needed, so the small API image can serve them)."""
+    model: xgb.Booster
+    dest: xgb.Booster
     meta: dict
+
+    def predict(self, X: pd.DataFrame):
+        return self.model.inplace_predict(X[self.meta["features"]])
+
+    def p_dxb(self, X: pd.DataFrame):
+        """Probability that each crossing is a DXB arrival (binary:logistic output)."""
+        return self.dest.inplace_predict(X[self.meta["dest_features"]])
 
     @property
     def ref(self) -> pd.Series:
@@ -88,7 +96,7 @@ class LiveBundle:
 
 def load_live(path: str | Path = "data/models/live") -> LiveBundle:
     path = Path(path)
-    model, dest = xgb.XGBRegressor(), xgb.XGBClassifier()
+    model, dest = xgb.Booster(), xgb.Booster()
     model.load_model(path / "model.json")
     dest.load_model(path / "dest.json")
     return LiveBundle(model, dest, json.loads((path / "meta.json").read_text()))

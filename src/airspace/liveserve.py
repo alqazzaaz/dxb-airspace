@@ -41,13 +41,12 @@ class LivePredictor:
         summary = {"n_in_ring": 0, "now_pred": None, "now_n": 0, "run_id": self.b.meta["run_id"]}
         if cur.empty:
             return {}, summary
-        p_dxb = self.b.dest.predict_proba(LT.dest_features(cur, self.b.meta["airline_rate"],
-                                                           self.b.meta["airline_prior"])[LT.DEST_FEATURES])[:, 1]
+        p_dxb = self.b.p_dxb(LT.dest_features(cur, self.b.meta["airline_rate"], self.b.meta["airline_prior"]))
         cur = cur[p_dxb >= self.b.meta["dest_threshold"]].assign(p_dxb=p_dxb[p_dxb >= self.b.meta["dest_threshold"]])
         if cur.empty:
             return {}, summary
         X = LT.features(cur, cross, land, self.ref, self.typical)
-        pred = self.b.model.predict(X[self.b.meta["features"]])
+        pred = self.b.predict(X)
         X = X.assign(pred=pred, p_dxb=cur.p_dxb.to_numpy())
         recent = X[X.entry_t >= now - 1800]
         summary.update(n_in_ring=int(len(X)), now_n=int(len(recent)),
