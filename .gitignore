@@ -1,8 +1,11 @@
+# local notes for the coding assistant (private, never committed)
+CLAUDE.md
+
 # secrets
 .env
 *.env
 
-# collected data: never commit (OpenSky/adsb.lol data, CLAUDE.md). Root only: src/airspace/data/
+# collected data: never commit (OpenSky/adsb.lol data). Root only: src/airspace/data/
 # holds the code's reference files (airline allowlist, denylist, runways) and must be committed.
 /data/
 
