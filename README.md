@@ -4,7 +4,7 @@
 > not official information from Dubai Airports, the GCAA or any airline. Do not use them for operational
 > or travel decisions. Aircraft are shown as anonymous dots; no identifiers are published.
 
-**Live demo:** _link to be added_ · **Status:** v1, December 2026
+**Live demo:** https://dxb-airspace.alqazzaaz.com · **Status:** v1, December 2026
 
 ![map screenshot](docs/img/map.png) <!-- TODO: add screenshot (no identifiers visible) -->
 
