@@ -10,12 +10,14 @@ complete tracks are an extra test (never trained on).
 """
 
 import argparse
+import gc
 import json
 from datetime import timedelta, date
 from pathlib import Path
 
 import mlflow
 import pandas as pd
+import pyarrow as pa
 import xgboost as xgb
 
 from airspace import features as F
@@ -64,15 +66,23 @@ def build(sims: dict, days: list[str], truth: pd.DataFrame, ref, typical, dxb_al
         X["day"] = d
         out.append(X)
     X = pd.concat(out, ignore_index=True) if out else pd.DataFrame()
+    if X.empty:
+        return X
+    # nearest true entry of the same aircraft within MATCH_S (a time-sorted join: joining on the aircraft id
+    # alone pairs every crossing with every flight of that aircraft on every day and needs GBs of memory)
+    X = X.sort_values("entry_t").reset_index(drop=True)
     t = truth[["hex", "entry_t", "y", "landing_t"]].rename(columns={"entry_t": "true_entry"})
-    m = X.merge(t, on="hex", how="left")
-    m = m[(m.true_entry - m.entry_t).abs() <= MATCH_S]
-    X = X.merge(m[["hex", "entry_t", "y", "landing_t"]].drop_duplicates(["hex", "entry_t"]),
-                on=["hex", "entry_t"], how="left")
-    a = X[["hex", "entry_t", "detect_t"]].merge(dxb_all[["hex", "landing_t"]].rename(columns={"landing_t": "dxb_t"}),
-                                                on="hex")
-    a = a[(a.dxb_t > a.detect_t) & (a.dxb_t < a.detect_t + 7200)].drop_duplicates(["hex", "entry_t"])
-    X["is_dxb"] = X.set_index(["hex", "entry_t"]).index.isin(a.set_index(["hex", "entry_t"]).index)
+    t = t.astype({"true_entry": float}).sort_values("true_entry")
+    X = pd.merge_asof(X.astype({"entry_t": float}), t, left_on="entry_t", right_on="true_entry", by="hex",
+                      direction="nearest", tolerance=float(MATCH_S)).drop(columns="true_entry")
+    # is_dxb: the same aircraft lands at DXB within 2 h after the crossing was detected
+    d = dxb_all[["hex", "landing_t"]].rename(columns={"landing_t": "dxb_t"}).astype({"dxb_t": float})
+    o = X[["hex", "detect_t"]].assign(detect_t=X.detect_t.astype(float), i=range(len(X))).sort_values("detect_t")
+    o = pd.merge_asof(o, d.sort_values("dxb_t"), left_on="detect_t", right_on="dxb_t", by="hex",
+                      direction="forward", allow_exact_matches=False)
+    ok = (o.dxb_t - o.detect_t) < 7200
+    X["is_dxb"] = False
+    X.loc[o.i[ok.to_numpy()].to_numpy(), "is_dxb"] = True
     return X
 
 
@@ -112,6 +122,9 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--no-history", action="store_true")
     args = ap.parse_args(argv)
     data_dir = Path(args.data_dir)
+    # Arrow's default pool keeps freed memory; over ~300 archive days that grew past 600 MB and the server
+    # ran out of memory. The system allocator gives it back (flat ~300 MB in a 40-day test).
+    pa.set_memory_pool(pa.system_memory_pool())
 
     arr, days_all = full_coverage_arrivals(args.arrivals, data_dir, 0)
     cov = day_coverage(data_dir)
@@ -126,8 +139,14 @@ def main(argv: list[str] | None = None) -> None:
     truth = arr[arr.valid & arr.combo.isin(ref.index)].copy()
     truth["y"] = (truth.transit_s - truth.combo.map(ref)) / 60
 
-    dxb_all = arr[arr.airport == "DXB"] if "airport" in arr else arr
-    sims = {d: simulate_day(data_dir, d, args.poll_s) for d in train_days + sel_days + test_days + extra_days}
+    dxb_all = (arr[arr.airport == "DXB"] if "airport" in arr else arr)[["hex", "landing_t"]].copy()
+    truth = truth[["hex", "entry_t", "y", "landing_t", "day"]]
+    del arr   # the full arrivals table is big; free it before simulating ~300 days (small server)
+    gc.collect()
+    sims = {}
+    for d in train_days + sel_days + test_days + extra_days:
+        sims[d] = simulate_day(data_dir, d, args.poll_s)
+        gc.collect()
     have = {d for d, s in sims.items() if s is not None}
     Xtr, Xse = (build(sims, ds, truth, ref, typical, dxb_all) for ds in (train_days, sel_days))
 
