@@ -42,10 +42,12 @@ services:
         max-size: "10m"
         max-file: "3"
 
-  # HTTPS reverse proxy (automatic Let's Encrypt certificate) in front of the API.
-  # Private until going public: password from caddy/auth.caddy (scripts/server/set-site-password.sh).
+  # HTTPS reverse proxy (automatic Let's Encrypt certificate) in front of the API = the PUBLIC site.
+  # In profile "public" so a plain `docker compose up -d` never publishes it by accident.
+  # Launch: docker compose --profile public up -d caddy      Take offline: docker compose stop caddy
   caddy:
     image: caddy:2.11.9-alpine
+    profiles: ["public"]
     restart: unless-stopped
     depends_on: [api]
     ports:
@@ -54,7 +56,6 @@ services:
       - "443:443/udp"         # HTTP/3
     volumes:
       - ./deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
-      - ./caddy/auth.caddy:/etc/caddy/auth.caddy:ro
       - caddy_data:/data      # certificates
       - caddy_config:/config
     mem_limit: 128m
