@@ -1,4 +1,18 @@
 {
- "per_flight": {"learning_rate": 0.03, "max_depth": 5, "subsample": 0.8, "colsample_bytree": 0.8, "min_child_weight": 10},
- "forecast": {"learning_rate": 0.03, "max_depth": 4, "subsample": 0.8, "colsample_bytree": 0.8, "min_child_weight": 20}
+ "per_flight": {
+  "learning_rate": 0.0473,
+  "max_depth": 7,
+  "min_child_weight": 46.6831,
+  "subsample": 0.8692,
+  "colsample_bytree": 0.828,
+  "reg_lambda": 15.23
+ },
+ "forecast": {
+  "learning_rate": 0.0148,
+  "max_depth": 6,
+  "min_child_weight": 2.1101,
+  "subsample": 0.5812,
+  "colsample_bytree": 0.6068,
+  "reg_lambda": 1.8153
+ }
 }
