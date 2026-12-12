@@ -50,7 +50,22 @@ async def lifespan(_app: FastAPI):
         poller.stop.set()
 
 
-app = FastAPI(title="DXB arrival congestion (experimental student project)", lifespan=lifespan)
+# no /docs, /redoc, /openapi.json on the public site
+app = FastAPI(title="DXB arrival congestion (experimental student project)", lifespan=lifespan,
+              docs_url=None, redoc_url=None, openapi_url=None)
+
+# Everything is served from this origin (Leaflet and fonts are bundled); only map tiles come from OSM.
+# Referrer-Policy keeps the origin in the Referer header, which the OSM tile policy asks for.
+SECURITY_HEADERS = {
+    "Content-Security-Policy": (
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data: https://tile.openstreetmap.org; font-src 'self'; connect-src 'self'; "
+        "object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'none'"),
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
+    "Permissions-Policy": "geolocation=(), camera=(), microphone=()",
+    "Cross-Origin-Opener-Policy": "same-origin",
+}
 
 
 @app.middleware("http")
@@ -58,6 +73,8 @@ async def revalidate(request: Request, call_next):
     """Every response revalidates (ETag/Last-Modified -> cheap 304s) so a deploy is visible at once."""
     resp = await call_next(request)
     resp.headers.setdefault("Cache-Control", "no-cache")
+    for k, v in SECURITY_HEADERS.items():
+        resp.headers.setdefault(k, v)
     return resp
 
 
