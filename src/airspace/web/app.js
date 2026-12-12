@@ -553,7 +553,7 @@ function setMode(m) {
     refreshLive();
     live.timer = setInterval(refreshLive, 30000);
   } else {
-    $("status-label").textContent = "Arrival delay status";
+    $("status-label").textContent = "Arrival congestion status";
     $("coverage-card").hidden = true;
     if (replay) { $("status-text").textContent = `Replay · ${dayLabel(replay.day).dd} ${replay.day.slice(0, 4)}`; lastFrame = -1; }
   }
