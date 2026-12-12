@@ -19,11 +19,13 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, HTTPException, Request
+from pydantic import BaseModel, Field
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from airspace.labels import ASMA_RADIUS_KM, SECTORS, airport_reference, load_runways
 from airspace.live import DELAY_S, LivePoller
+from airspace.visits import Counter
 
 DATA_DIR = Path(os.environ.get("DATA_DIR", "data"))
 BUNDLE_DIR = Path(os.environ.get("BUNDLE_DIR", DATA_DIR / "models" / "latest"))
@@ -33,6 +35,7 @@ DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 DUBAI = ZoneInfo("Asia/Dubai")
 
 poller: LivePoller | None = None
+visits: Counter | None = None
 
 
 def meta() -> dict:
@@ -41,7 +44,9 @@ def meta() -> dict:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    global poller
+    global poller, visits
+    if os.environ.get("VISIT_COUNTER", "1") == "1":
+        visits = Counter()
     if os.environ.get("LIVE_POLLING", "1") == "1":
         poller = LivePoller()
         poller.start()
@@ -144,6 +149,26 @@ def api_replay(day: str, request: Request) -> Response:
     if request.headers.get("if-none-match") == etag:
         return Response(status_code=304, headers=headers)
     return Response(f.read_bytes(), media_type="application/json", headers={**headers, "Content-Encoding": "gzip"})
+
+
+class Hit(BaseModel):
+    mode: str = Field("", max_length=10)
+    ref: str = Field("", max_length=100)     # referrer host only (the page sends no path)
+    lang: str = Field("", max_length=20)
+    view: bool = True
+
+
+@app.post("/api/hit", status_code=204)
+def api_hit(h: Hit, request: Request) -> Response:
+    """Anonymous visit counter (airspace.visits). Write-only: there is no endpoint to read the counts."""
+    if visits:
+        # behind the reverse proxy the client address is in X-Forwarded-For (only used for the daily hash)
+        ip = request.headers.get("x-forwarded-for", "").split(",")[0].strip() or (request.client.host if request.client else "")
+        try:
+            visits.hit(ip, request.headers.get("user-agent", "")[:300], h.mode, h.ref, h.lang, h.view)
+        except OSError:
+            pass   # counting must never break the page
+    return Response(status_code=204)
 
 
 def coverage_estimate(m: dict) -> tuple[float | None, str | None]:

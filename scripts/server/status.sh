@@ -17,3 +17,4 @@ systemctl list-timers airspace-pipeline.timer --no-pager | sed -n 2p
 journalctl -u airspace-pipeline.service --no-pager -n 3 -o cat 2>/dev/null | cut -c1-200
 ls data/monitoring 2>/dev/null | tail -1
 tail -2 data/models/history.jsonl 2>/dev/null | cut -c1-220
+echo "== visits (anonymous, last 7 days)"; docker compose exec -T api python -m airspace.visits 2>/dev/null | tail -8

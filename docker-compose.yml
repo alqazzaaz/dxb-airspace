@@ -28,8 +28,10 @@ services:
     env_file: .env              # optional ADSBLOL_API_KEY (90 s polling instead of 180 s)
     environment:
       DATA_DIR: /data
+      STATS_DIR: /stats
     volumes:
       - ./data:/data:ro         # reads bundle, replay files, manifests; writes nothing
+      - ./stats:/stats          # anonymous visit counts (airspace.visits); read: docker compose exec api python -m airspace.visits
     ports:
       - "127.0.0.1:8000:8000"
     command: ["uvicorn", "airspace.api:app", "--host", "0.0.0.0", "--port", "8000", "--log-level", "warning"]

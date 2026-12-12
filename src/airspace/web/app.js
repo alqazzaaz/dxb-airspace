@@ -524,8 +524,21 @@ async function refreshLive() {
   if (!d.snapshots.length) $("status-sub").textContent += " Waiting for the first delayed aircraft snapshot…";
 }
 
+// anonymous visit counter: no cookies, nothing stored in the browser; referrer host + language only
+const usedModes = new Set();
+function countVisit(m) {
+  if (usedModes.has(m)) return;
+  const view = usedModes.size === 0;
+  usedModes.add(m);
+  let ref = "";
+  try { const r = new URL(document.referrer); if (r.host !== location.host) ref = r.hostname; } catch {}
+  fetch("api/hit", { method: "POST", headers: { "Content-Type": "application/json" }, keepalive: true,
+    body: JSON.stringify({ mode: m, ref, lang: navigator.language || "", view }) }).catch(() => {});
+}
+
 function setMode(m) {
   mode = m;
+  countVisit(m);
   setPlaying(false);
   $("tab-replay").setAttribute("aria-selected", m === "replay");
   $("tab-live").setAttribute("aria-selected", m === "live");
