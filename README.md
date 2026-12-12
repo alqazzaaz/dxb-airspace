@@ -54,6 +54,18 @@ was retrained month by month on all earlier usable days (expanding window) and t
 
 The 30-min forecast gains less but consistently: pooled 2.22 vs 2.50 min, gain 0.28 [0.23, 0.33].
 
+**2026 as an extra test.** Traffic in 2026 is lower than in 2025 (about 440 vs 610 DXB landings per day);
+the reasons are outside the scope of this project. The 2026 tracks are about as complete as the 2025 ones,
+so these days are a real-world test with a different traffic level. The served model (trained on 2025 only,
+never retrained on 2026) scored on 145 days of Jul – Dec 2026:
+
+| | Model MAE | Best simple rule | Improvement |
+|---|---|---|---|
+| Jul – Dec 2026 (50,978 arrivals) | **1.58** | 2.79 (persistence) | 43 % |
+
+All errors are lower because there was less waiting in 2026 (5.4 extra minutes per arrival on average);
+the fair comparison is the improvement over the simple rules, which stays at the 2025 level (42–46 %).
+
 **Learning curve** (scored on the selection period): 7 training days 3.39 min, 30 days 2.60, 60 days 2.56,
 133 days 2.52. It flattens after about two months, so more of the same kind of data helps little.
 
@@ -67,8 +79,9 @@ The 30-min forecast gains less but consistently: pooled 2.22 vs 2.50 min, gain 0
   | Model MAE | 2.72 | 3.72 | 4.76 | 5.73 |
   | Persistence | 5.02 | 5.03 | 5.05 | 5.17 |
 
-  The model needs at least ~50 % coverage. Live coverage in late 2026 is mostly below the full-coverage
-  threshold, which is why the live view shows the time-of-day baseline and the estimated coverage.
+  The model needs at least ~50 % of the aircraft. Because a lower landing count can also mean less traffic,
+  data quality is judged by two checks: enough DXB landings and at least 60 % of arrivals tracked
+  completely. The live view shows yesterday's result of these checks.
 - **The worst days are the most congested ones.** On the five worst backtest days (12–14 extra min per
   arrival on average) the model still roughly halves the error of the hour-of-day rule, but its absolute
   error is 3–6 min, highest exactly when congestion matters most.
