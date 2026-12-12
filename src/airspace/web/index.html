@@ -36,6 +36,14 @@
       <button role="radio" data-sym="plane" aria-checked="true">Aircraft</button>
       <button role="radio" data-sym="radar" aria-checked="false">Radar</button>
     </div>
+    <button class="layer-toggle" id="hold-toggle" aria-pressed="false" title="Where arrivals hold, from 45 full-coverage days">Holding areas</button>
+    <div class="hold-legend" id="hold-legend" hidden>
+      <div class="eyebrow">Holding per day (min)</div>
+      <div class="hold-ramp"><span style="--c:#5a43a0"></span><span style="--c:#7a5ccc"></span><span style="--c:#9d82ee"></span><span style="--c:#c8b4ff"></span></div>
+      <div class="hold-ticks"><span>0.5</span><span>2</span><span>5</span><span>15+</span></div>
+      <p class="fine">Hexagons (H3, ~36 km²): time arrivals spent flying full 360° loops in each cell, averaged over
+        <span id="hold-legend-days"></span>. Anonymous aggregate.</p>
+    </div>
 
     <aside class="panel" id="panel">
       <section class="card reveal status-card" id="status-card">
@@ -78,7 +86,8 @@
         <div class="ramp" id="ramp"></div>
         <p class="fine"><b>Green to red:</b> arriving aircraft inside the 40 NM ring. The model predicts each one when
           it enters the ring; the colour is the level of that prediction. <b>Grey:</b> all other aircraft (arrivals that
-          have not reached the ring yet, departures, aircraft passing through). Anonymous airline aircraft only.</p>
+          have not reached the ring yet, departures, aircraft passing through). <b>Dashed violet circle:</b> the aircraft
+          flew a full 360° loop in the last 15 minutes (holding). Anonymous airline aircraft only.</p>
       </section>
 
       <details class="card reveal about acc" id="acc-card" open hidden>
@@ -102,6 +111,10 @@
           direction and runway (ICAO GANP KPI08, following EUROCONTROL's Additional ASMA time method, Ed. 01.00,
           2023, adapted for ADS-B data and a 24/7 airport). That is about 17 minutes (median) before landing.</p>
         <p><b>Levels.</b> <span id="levels-text"></span></p>
+        <p><b>Holding.</b> Detected from the flight paths: an aircraft counts as holding when its track turns a full
+          360° in one direction within 15 minutes and it ends up within 8 km of where the turn started (a racetrack
+          lap or an orbit). Wide approach patterns do not count. The number of aircraft holding is one of the model's
+          inputs; the "Holding areas" layer shows where it happens (H3 hexagons, average over the training period).</p>
         <p><b>Early warning.</b> A second model forecasts the average for arrivals entering 30–60 minutes from now,
           from what is known at the time (traffic, recent delays, runway direction, time of day). It has no flight
           schedules, so it cannot see a rush that has not started yet. A 60–90 minute forecast was tested and was

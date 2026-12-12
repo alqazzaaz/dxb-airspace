@@ -87,10 +87,10 @@ function interp(A, B, k) {
     if (e) {
       const tA = d[3] ?? bearing(d[1], d[2], e[1], e[2]), tB = e[3] ?? tA;
       out.push({ id, lat: lerp(d[1], e[1], k), lon: lerp(d[2], e[2], k), track: lerpAngle(tA, tB, k),
-                 pred: (k < .5 ? d[4] : e[4]) ?? null, alpha: 1 });
-    } else out.push({ id, lat: d[1], lon: d[2], track: d[3] ?? 0, pred: d[4] ?? null, alpha: 1 - k });
+                 pred: (k < .5 ? d[4] : e[4]) ?? null, hold: (k < .5 ? d[5] : e[5]) === 1, alpha: 1 });
+    } else out.push({ id, lat: d[1], lon: d[2], track: d[3] ?? 0, pred: d[4] ?? null, hold: d[5] === 1, alpha: 1 - k });
   }
-  for (const [id, e] of B) if (!A.has(id)) out.push({ id, lat: e[1], lon: e[2], track: e[3] ?? 0, pred: e[4] ?? null, alpha: k });
+  for (const [id, e] of B) if (!A.has(id)) out.push({ id, lat: e[1], lon: e[2], track: e[3] ?? 0, pred: e[4] ?? null, hold: e[5] === 1, alpha: k });
   return out;
 }
 
@@ -149,6 +149,7 @@ function drawPlanes(sc) {
     for (const m of sc.history) { const d = m.get(p.id); if (d) pts.push(map.latLngToContainerPoint([d[1], d[2]])); }
     return pts;
   };
+  drawHoldRings(planes);
   if (SYMBOL === "radar") return drawRadar(planes, hist);
   // trails
   ctx.lineWidth = 1.2; ctx.lineJoin = "round";
@@ -172,6 +173,46 @@ function drawPlanes(sc) {
     ctx.restore();
   }
   ctx.globalAlpha = 1;
+}
+
+// Aircraft that flew a full 360-degree loop in the last 15 min (holding / orbit): dashed violet ring.
+function drawHoldRings(planes) {
+  ctx.strokeStyle = HOLD; ctx.lineWidth = 1.3; ctx.setLineDash([3, 3]);
+  for (const p of planes) {
+    if (!p.hold) continue;
+    const q = map.latLngToContainerPoint([p.lat, p.lon]);
+    ctx.globalAlpha = .9 * p.alpha;
+    ctx.beginPath(); ctx.arc(q.x, q.y, 13, 0, Math.PI * 2); ctx.stroke();
+  }
+  ctx.setLineDash([]); ctx.globalAlpha = 1;
+}
+
+// ---------------------------------------------------------------- holding areas (H3 hex layer)
+const HOLD = "#c8b4ff";
+const HOLD_RAMP = ["#5a43a0", "#7a5ccc", "#9d82ee", "#c8b4ff"];   // validated ordinal ramp on the map surface
+const HOLD_CUTS = [0.5, 2, 5, 15];                                  // holding minutes per day per cell
+let hexLayer = null;
+const holdColor = v => HOLD_RAMP[HOLD_CUTS.filter(c => v >= c).length - 1];
+
+async function toggleHex(on) {
+  localStorage.setItem("holdingLayer", on ? "1" : "0");
+  $("hold-toggle").setAttribute("aria-pressed", on);
+  $("hold-legend").hidden = !on;
+  if (!on) { hexLayer?.remove(); return; }
+  if (!hexLayer) {
+    const gj = await (await fetch("api/holding-areas")).json();
+    $("hold-legend-days").textContent = `${gj.n_days} days, ${gj.days[0]} to ${gj.days[1]}`;
+    hexLayer = L.geoJSON(gj, {
+      filter: f => f.properties.holding_min_per_day >= HOLD_CUTS[0],
+      style: f => ({ stroke: true, color: holdColor(f.properties.holding_min_per_day), weight: 1, opacity: .6,
+                     fillColor: holdColor(f.properties.holding_min_per_day), fillOpacity: .45 }),
+      onEachFeature: (f, l) => l.bindTooltip(
+        `<b>${mins(f.properties.holding_min_per_day)}</b> of holding per day<br>` +
+        `<span class="muted">arrivals spend ${mins(f.properties.arrival_min_per_day)} per day here in total</span>`, { sticky: true }),
+    });
+  }
+  hexLayer.addTo(map);
+  hexLayer.bringToBack();
 }
 
 // Radar-display symbology: history dots, position symbol, speed vector, data block (predicted extra min only).
@@ -290,7 +331,8 @@ function showReplayFrame(f, i) {
     ? "No arrivals entered the area in the last 30 minutes."
     : `Arrivals entering the Dubai area now are expected to need about ${mins(f.now_pred)} longer than an unimpeded approach.`;
   $("status-sub").textContent = `Typical for ${String(hm.h).padStart(2, "0")}:00: about ${mins(hm.v)}. ` +
-    `${f.n_in_ring} arrival${f.n_in_ring === 1 ? "" : "s"} inside the 40 NM ring now.`;
+    `${f.n_in_ring} arrival${f.n_in_ring === 1 ? "" : "s"} inside the 40 NM ring now` +
+    (f.n_holding != null ? `, ${f.n_holding} of them holding (circled).` : ".");
 
   // ---- early warning: forecast for arrivals entering in 30-60 min
   const fc = f.fc?.["30"];
@@ -617,6 +659,8 @@ function drawAcc() {
       : `It only pulls clearly ahead of the typical value of the hour after about a month of data.`);
 }
 
+const esc = v => String(v ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
 function renderAccuracy() {
   if (!acc?.learning_curve) return;
   $("acc-card").hidden = false;
@@ -637,7 +681,8 @@ function renderAccuracy() {
   const f = h => h ? `${h.mae_model.toFixed(2)} <span class="muted">/ ${h.mae_best_baseline.toFixed(2)}</span>` : "–";
   $("acc-hist").innerHTML = `<caption>Training runs (error: model / best simple rule, min)</caption>` +
     `<tr><th>Trained</th><th>Data</th><th>Per-flight</th><th>Forecast</th></tr>` +
-    list.map(r => `<tr><td>${r.at.slice(0, 10)}</td><td>${r.days} d</td><td>${f(r.per_flight)}</td><td>${f(r.forecast_30_60)}</td></tr>`).join("");
+    list.map(r => `<tr><td>${r.at.slice(0, 10)}</td><td>${r.days} d</td><td>${f(r.per_flight)}</td><td>${f(r.forecast_30_60)}</td></tr>` +
+      ((r.per_flight?.note || r.forecast_30_60?.note) ? `<tr class="note-row"><td colspan="4">${esc(r.per_flight?.note || r.forecast_30_60?.note)}</td></tr>` : "")).join("");
 }
 
 // ---------------------------------------------------------------- init
@@ -683,6 +728,8 @@ function renderAccuracy() {
   const setSym = v => { SYMBOL = v; localStorage.setItem("symbology", v); syms.forEach(b => b.setAttribute("aria-checked", b.dataset.sym === v)); };
   syms.forEach(b => b.onclick = () => setSym(b.dataset.sym));
   setSym(SYMBOL);
+  $("hold-toggle").onclick = () => toggleHex($("hold-toggle").getAttribute("aria-pressed") !== "true");
+  if (localStorage.getItem("holdingLayer") === "1" || new URLSearchParams(location.search).has("holding")) toggleHex(true);
   $("tab-replay").onclick = () => setMode("replay");
   $("tab-live").onclick = () => setMode("live");
 

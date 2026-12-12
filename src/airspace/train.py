@@ -55,10 +55,14 @@ def split_days(days: list[str], val_frac: float = 0.15, bench=BENCH) -> tuple[li
     return before[:-n_val], before[-n_val:], test
 
 
-def full_coverage_arrivals(arrivals: str, data_dir: Path, min_coverage: int) -> tuple[pd.DataFrame, list[str]]:
+TRAJ = "data/derived/arrivals_traj_dxb.parquet"
+
+
+def full_coverage_arrivals(arrivals: str, data_dir: Path, min_coverage: int,
+                           traj: str | None = TRAJ) -> tuple[pd.DataFrame, list[str]]:
     cov = day_coverage(data_dir)
     days = sorted(cov[cov >= min_coverage].index)
-    arr = F.add_combo(pd.read_parquet(arrivals))
+    arr = F.add_trajectory(F.add_combo(pd.read_parquet(arrivals)), traj)
     arr["day"] = pd.to_datetime(arr.landing_t, unit="s", utc=True).dt.strftime("%Y-%m-%d")
     return arr[arr.day.isin(days)], days
 
@@ -123,6 +127,7 @@ def main() -> None:
     ap.add_argument("--val-frac", type=float, default=0.15)
     ap.add_argument("--seeds", type=int, default=3)
     ap.add_argument("--bundle-dir", default="data/models/latest")
+    ap.add_argument("--note", default="", help="what changed in this run (shown in the model history)")
     ap.add_argument("--no-history", action="store_true", help="do not append to the model history")
     args = ap.parse_args()
     data_dir = Path(args.data_dir)
@@ -185,7 +190,8 @@ def main() -> None:
 
     if not args.no_history:
         t = res["test"]
-        append_history({"model": "per_flight", "run_id": run_id, "train_range": [train_days[0], train_days[-1]],
+        append_history({"model": "per_flight", "run_id": run_id, "note": args.note,
+                        "train_range": [train_days[0], train_days[-1]],
                         "train_days": len(train_days), "n_train": int(len(tr)), "mae_model": round(t["mae_model"], 3),
                         "mae_best_baseline": round(min(t["mae_persistence"], t["mae_hour_mean"]), 3),
                         "mae_hour_mean": round(t["mae_hour_mean"], 3), "mae_persistence": round(t["mae_persistence"], 3)})

@@ -37,6 +37,7 @@ FEATURES = [
     "hour_sin", "hour_cos", "dow", "n_in_ring", "n_entered_15", "n_entered_30", "n_entered_60",
     "entered_trend_30", "n_landed_30", "n_landed_60", "recent_add_mean_30", "recent_add_mean_60",
     "recent_add_n_60", "recent_add_trend", "landing_dir_12", "coverage_ratio_3h",
+    "n_holding_15", "recent_hold_min_60",
 ]
 
 
@@ -45,7 +46,13 @@ class State:
 
     def __init__(self, arr: pd.DataFrame, ref: pd.Series):
         a = arr.sort_values("landing_t").reset_index(drop=True)
+        if "hold_done_t" not in a:
+            a = F.add_trajectory(a, None)
         self.land = a.landing_t.to_numpy(float)
+        self.hold = F.Holding(a)
+        hm = (a.hold_s / 60).to_numpy(float)
+        self.cs_hold = np.concatenate([[0], np.cumsum(np.where(np.isfinite(hm), hm, 0))])
+        self.cn_hold = np.concatenate([[0], np.cumsum(np.isfinite(hm))])
         self.entry_sorted = np.sort(a.entry_t.fillna(a.landing_t - F.TYPICAL_TRANSIT_S).to_numpy(float))
         add = np.where(a.valid & a.combo.isin(ref.index), (a.transit_s - a.combo.map(ref)) / 60, np.nan)
         known = np.isfinite(add)
@@ -64,6 +71,12 @@ class State:
         n = self.cn_land[hi] - self.cn_land[lo]
         with np.errstate(invalid="ignore", divide="ignore"):
             return np.where(n > 0, (self.cs_land[hi] - self.cs_land[lo]) / n, np.nan), n
+
+    def _hold_mean(self, lo_t, hi_t):
+        lo, hi = np.searchsorted(self.land, lo_t), np.searchsorted(self.land, hi_t)
+        n = self.cn_hold[hi] - self.cn_hold[lo]
+        with np.errstate(invalid="ignore", divide="ignore"):
+            return np.where(n > 0, (self.cs_hold[hi] - self.cs_hold[lo]) / n, np.nan)
 
     def features(self, T: np.ndarray, typical_hourly: pd.Series) -> pd.DataFrame:
         T = np.asarray(T, float)
@@ -84,6 +97,8 @@ class State:
             "recent_add_mean_30": m30, "recent_add_mean_60": m60, "recent_add_n_60": n60,
             "recent_add_trend": m30 - m_prev,
             "landing_dir_12": np.where(last >= 0, self.dir12[np.maximum(last, 0)], np.nan),
+            "n_holding_15": self.hold.n_holding(T),
+            "recent_hold_min_60": self._hold_mean(T - 3600, T),
         })
         local = pd.to_datetime(X.t, unit="s", utc=True).dt.tz_convert(DUBAI_TZ)
         hour = local.dt.hour + local.dt.minute / 60
@@ -165,6 +180,7 @@ def main() -> None:
     ap.add_argument("--val-frac", type=float, default=0.15)
     ap.add_argument("--seeds", type=int, default=3)
     ap.add_argument("--bundle-dir", default="data/models/forecast")
+    ap.add_argument("--note", default="", help="what changed in this run (shown in the model history)")
     ap.add_argument("--no-history", action="store_true")
     args = ap.parse_args()
 
@@ -236,7 +252,8 @@ def main() -> None:
 
     if not args.no_history:
         t = out["horizons"]["30"]["test"]
-        append_history({"model": "forecast_30_60", "run_id": run_id, "train_range": [train_days[0], train_days[-1]],
+        append_history({"model": "forecast_30_60", "run_id": run_id, "note": args.note,
+                        "train_range": [train_days[0], train_days[-1]],
                         "train_days": len(train_days), "n_train": out["horizons"]["30"]["n_train"],
                         "mae_model": round(t["mae_model"], 3),
                         "mae_best_baseline": round(min(t["mae_persistence"], t["mae_hour_mean"]), 3),

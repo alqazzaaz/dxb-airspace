@@ -19,7 +19,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import Response
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from airspace.labels import ASMA_RADIUS_KM, SECTORS, airport_reference, load_runways
@@ -94,6 +94,15 @@ def api_accuracy() -> dict:
         "learning_curve": json.loads(lc.read_text()) if lc.exists() else None,
         "history": [json.loads(l) for l in hist.read_text().splitlines() if l.strip()] if hist.exists() else [],
     }
+
+
+@app.get("/api/holding-areas")
+def api_holding_areas():
+    """H3 hexagons with holding minutes per day (airspace.trajectory): anonymous aggregate over many days."""
+    f = DATA_DIR / "derived" / "hex_dxb.json"
+    if not f.exists():
+        raise HTTPException(404, "no holding layer")
+    return FileResponse(f, media_type="application/json")
 
 
 @app.get("/api/replay/{day}")

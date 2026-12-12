@@ -20,7 +20,41 @@ FEATURES = [
     "hour_sin", "hour_cos", "dow", "sector_wnw", "sector_nne", "sector_wsw", "landing_dir_12",
     "n_in_ring", "n_entered_15", "n_entered_30", "n_landed_15", "n_landed_30", "n_landed_60",
     "recent_add_mean_60", "recent_add_n_60", "recent_add_mean_30", "coverage_ratio_3h",
+    "n_holding_15", "recent_hold_min_60",
 ]
+HOLD_WINDOW_S = 15 * 60
+
+
+def add_trajectory(arr: pd.DataFrame, traj_path) -> pd.DataFrame:
+    """Join trajectory metrics (airspace.trajectory) by (hex, landing_t). Arrivals without them
+    (invalid ones, or file missing) get no loops and unknown hold time."""
+    from pathlib import Path
+    a = arr.copy()
+    if traj_path is not None and Path(traj_path).exists():
+        tj = pd.read_parquet(traj_path, columns=["hex", "landing_t", "hold_n", "hold_s", "hold_done_t", "track_km"])
+        a = a.merge(tj, on=["hex", "landing_t"], how="left")
+    for c in ("hold_n", "hold_s", "track_km"):
+        if c not in a:
+            a[c] = np.nan
+    if "hold_done_t" not in a:
+        a["hold_done_t"] = None
+    a["hold_done_t"] = [list(x) if isinstance(x, (list, np.ndarray)) else [] for x in a.hold_done_t]
+    return a
+
+
+class Holding:
+    """Holding loops of all arrivals, for 'how many aircraft completed a loop in [T - w, T)' queries."""
+
+    def __init__(self, arr: pd.DataFrame):
+        done = [(t, i) for i, ts in enumerate(arr.hold_done_t) for t in ts] if "hold_done_t" in arr else []
+        done.sort()
+        self.t = np.array([d[0] for d in done], float)
+        self.who = np.array([d[1] for d in done], int)
+
+    def n_holding(self, T, w: float = HOLD_WINDOW_S) -> np.ndarray:
+        T = np.atleast_1d(np.asarray(T, float))
+        lo, hi = np.searchsorted(self.t, T - w), np.searchsorted(self.t, T)
+        return np.array([len(np.unique(self.who[a:b])) for a, b in zip(lo, hi)], float)
 
 
 def add_combo(arr: pd.DataFrame) -> pd.DataFrame:
@@ -46,6 +80,11 @@ def build(arr: pd.DataFrame, ref: pd.Series, typical_hourly: pd.Series | None = 
     land = a.landing_t.to_numpy()
     add_known = np.where(a.valid & a.combo.isin(ref.index),
                          (a.transit_s - a.combo.map(ref)) / 60, np.nan)
+
+    if "hold_done_t" not in a:
+        a = add_trajectory(a, None)
+    hold = Holding(a)
+    hold_min = (a.hold_s / 60).to_numpy(float)   # known once the flight has landed
 
     target = a[a.valid & a.combo.isin(ref.index)]
     rows = []
@@ -74,6 +113,8 @@ def build(arr: pd.DataFrame, ref: pd.Series, typical_hourly: pd.Series | None = 
             "recent_add_mean_60": np.nanmean(rec60) if np.isfinite(rec60).any() else np.nan,
             "recent_add_n_60": int(np.isfinite(rec60).sum()),
             "recent_add_mean_30": np.nanmean(rec30) if np.isfinite(rec30).any() else np.nan,
+            "n_holding_15": float(hold.n_holding(T)[0]),
+            "recent_hold_min_60": np.nanmean(hold_min[lo60:hi]) if np.isfinite(hold_min[lo60:hi]).any() else np.nan,
             # runway direction in use = direction of the last landing before T (not this flight's own)
             "landing_dir_12": float(a.runway.iloc[hi - 1].startswith("12")) if hi > 0 else np.nan,
             "sector_wnw": float(f.sector == "WNW"), "sector_nne": float(f.sector == "NNE"),

@@ -277,3 +277,17 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .acc-table caption { text-align: left; font-size: 11px; color: var(--muted); padding-bottom: 4px; }
 .acc-table th { text-align: left; font-weight: 500; color: var(--muted); border-bottom: 1px solid var(--line); padding: 3px 6px 3px 0; }
 .acc-table td { padding: 3px 6px 3px 0; border-bottom: 1px solid var(--line); }
+
+/* ---------------------------------------------------------------- holding layer */
+.layer-toggle { position: absolute; top: 14px; left: 254px; z-index: 900; border: 1px solid var(--line-2); background: var(--panel);
+  padding: 6px 14px; font: 12px var(--head); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); cursor: pointer; transition: color .2s, background .2s; }
+.layer-toggle::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 8px; border: 1px solid #c8b4ff; vertical-align: 0; }
+.layer-toggle[aria-pressed="true"] { color: var(--text); }
+.layer-toggle[aria-pressed="true"]::before { background: #c8b4ff; }
+.layer-toggle:hover { color: var(--text); }
+.hold-legend { position: absolute; top: 52px; left: 58px; z-index: 900; width: 240px; background: var(--panel); border: 1px solid var(--line-2); padding: 10px 12px; }
+.hold-ramp { display: flex; gap: 2px; margin-top: 6px; }
+.hold-ramp span { flex: 1; height: 8px; background: var(--c); }
+.hold-ticks { display: flex; justify-content: space-between; font: 10px var(--mono); color: var(--dim); margin-top: 3px; }
+.hold-legend .fine { margin: 6px 0 0; }
+.acc-table .note-row td { color: var(--muted); font-size: 11px; padding-top: 0; }

@@ -21,6 +21,7 @@ import pyarrow.parquet as pq
 from airspace import bundle as B
 from airspace import features as F
 from airspace import forecast as FC
+from airspace.trajectory import annotate
 from airspace.labels import airport_reference, arrivals_from_points, dist_km
 
 STEP_S = 30
@@ -49,6 +50,7 @@ def build_replay(data_dir: Path, day: str, bundle: B.Bundle, fb: B.ForecastBundl
     day0 = pd.Timestamp(day, tz="UTC").timestamp()
     pts = load_points(data_dir, day)
     arr = F.add_combo(arrivals_from_points(pts)).sort_values("landing_t").reset_index(drop=True)
+    arr = annotate(arr, pts)   # holding loops / track length, as in training (airspace.trajectory)
     X = F.build(arr, bundle.ref, bundle.typical_hourly)
     X["pred"] = bundle.predict(X)
     X = X[(X.landing_t >= day0) & (X.entry_t < day0 + 86400)]
@@ -88,6 +90,15 @@ def build_replay(data_dir: Path, day: str, bundle: B.Bundle, fb: B.ForecastBundl
         fc_day[str(h)] = {"mae_model": round(float(np.mean(np.abs(y[ok] - pr[ok]))), 2),
                           "mae_hour_mean": round(float(np.mean(np.abs(y[ok] - base))), 2), "n": int(ok.sum())}
 
+    # holding: aircraft that completed a 360-degree loop in the last 15 min (same rule as the feature)
+    n_hold = st.hold.n_holding(frame_t)
+    held = set()
+    for hx, done in zip(arr.hex, arr.hold_done_t):
+        for d in done:
+            first = int(np.floor(d / STEP_S) * STEP_S) + STEP_S       # first frame strictly after d
+            for f in range(first, int(d + F.HOLD_WINDOW_S) + 1, STEP_S):
+                held.add((hx, f))
+
     frames = []
     by_frame = {f: g for f, g in p.groupby("frame")}
     entry, land, pred, sector = X.entry_t.to_numpy(), X.landing_t.to_numpy(), X.pred.to_numpy(), X.sector.to_numpy()
@@ -95,11 +106,11 @@ def build_replay(data_dir: Path, day: str, bundle: B.Bundle, fb: B.ForecastBundl
     for fi, f in enumerate(frame_t):
         f = int(f)
         g = by_frame.get(f)
-        # [anon id, lat, lon, track deg, predicted extra min or null]
+        # [anon id, lat, lon, track deg, predicted extra min or null(, 1 if holding)]
         dots = [] if g is None else [
             [int(i), round(a, 4), round(b, 4), None if np.isnan(tr) else int(round(tr)),
-             None if np.isnan(c) else round(float(c), 1)]
-            for i, a, b, tr, c in zip(g.aid, g.lat, g.lon, g.track_deg.astype(float), g.pred_active)]
+             None if np.isnan(c) else round(float(c), 1)] + ([1] if (hx, f) in held else [])
+            for i, hx, a, b, tr, c in zip(g.aid, g.hex, g.lat, g.lon, g.track_deg.astype(float), g.pred_active)]
         in_ring = (entry <= f) & (land > f)
         sectors = {s: round(float(pred[in_ring & (sector == s)].mean()), 1)
                    for s in ("NNE", "ESE", "WSW", "WNW") if (in_ring & (sector == s)).any()}
@@ -108,6 +119,7 @@ def build_replay(data_dir: Path, day: str, bundle: B.Bundle, fb: B.ForecastBundl
         r1 = lambda v: round(float(v), 1)
         frames.append({
             "t": f, "dots": dots, "sectors": sectors, "n_in_ring": int(in_ring.sum()),
+            "n_holding": int(n_hold[fi]),
             # now: mean prediction for arrivals that entered the ring in the last 30 min (+ their actual,
             # known only after they land: hindsight, used for the day chart only)
             "now_pred": r1(pred[new].mean()) if new.any() else None,
