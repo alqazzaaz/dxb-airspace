@@ -9,12 +9,14 @@ Retraining trigger: the set of ELIGIBLE days changed (full-coverage days before 
 or the feature/label code version changed. Retraining on a calendar alone would just refit the same
 data: live days rarely reach full coverage, so most days add nothing to train on.
 
-Promotion gate (champion / challenger), both scored on the same frozen benchmark (train.BENCH):
-  promote if  challenger per-flight MAE <= champion per-flight MAE
-         and  challenger forecast MAE (30 min) <= champion forecast MAE * (1 + FORECAST_TOLERANCE)
-         and  the challenger still beats the best simple baseline.
+Promotion gate (champion / challenger), per model, scored on the same frozen benchmark (train.BENCH):
+  per-flight: promote if challenger MAE <= champion MAE
+  forecast:   promote if challenger MAE (30 min) <= champion MAE * (1 + FORECAST_TOLERANCE)
+  both: the challenger must also beat the best simple baseline.
+The two models are gated independently (first server run, 2026-12-12: a clearly better per-flight model
+was blocked by a slightly worse forecast when they were gated together).
 Every challenger is recorded in data/models/history.jsonl with promoted true/false, and registered in
-the MLflow Model Registry; the promoted version gets the alias "champion".
+the MLflow Model Registry; a promoted version gets the alias "champion".
 Live bundles: data/models/latest (per-flight) + data/models/forecast. Replaced champions are kept in
 data/models/archive/<timestamp>/.
 """
@@ -73,43 +75,50 @@ def refresh(base: Path = DATA) -> None:
         log("consolidated", **A.consolidate(base, hex_days), rebuilt=len(rebuilt))
 
 
-def gate(champ_pf: dict | None, champ_fc: dict | None, cand_pf: dict, cand_fc: dict) -> tuple[bool, str]:
-    c, f = cand_pf["test"], cand_fc["horizons"]["30"]["test"]
-    if c["mae_model"] >= min(c["mae_hour_mean"], c["mae_persistence"]):
-        return False, "challenger does not beat the best simple baseline"
-    if champ_pf is None or champ_fc is None:
+KINDS = {  # kind -> (live bundle dir, MAE on the benchmark, tolerance vs champion, best simple baseline)
+    "per_flight": ("latest", lambda m: m["test"]["mae_model"], 0.0,
+                   lambda m: min(m["test"]["mae_hour_mean"], m["test"]["mae_persistence"])),
+    "forecast": ("forecast", lambda m: m["horizons"]["30"]["test"]["mae_model"], FORECAST_TOLERANCE,
+                 lambda m: min(m["horizons"]["30"]["test"]["mae_hour_mean"], m["horizons"]["30"]["test"]["mae_persistence"])),
+}
+
+
+def gate(kind: str, champ: dict | None, cand: dict) -> tuple[bool, str]:
+    """Each model is gated on its own: one model getting worse must not block the other one."""
+    _, mae, tol, baseline = KINDS[kind]
+    if mae(cand) >= baseline(cand):
+        return False, f"does not beat the best simple baseline ({mae(cand):.3f} vs {baseline(cand):.3f})"
+    if champ is None:
         return True, "no champion yet"
-    if champ_pf.get("benchmark") != list(T.BENCH) or champ_fc.get("benchmark") != list(T.BENCH):
+    if champ.get("benchmark") != list(T.BENCH):
         return True, "champion was scored on a different benchmark; replacing it"
-    cp, cf = champ_pf["test"]["mae_model"], champ_fc["horizons"]["30"]["test"]["mae_model"]
-    if c["mae_model"] > cp:
-        return False, f"per-flight MAE {c['mae_model']:.3f} worse than champion {cp:.3f}"
-    if f["mae_model"] > cf * (1 + FORECAST_TOLERANCE):
-        return False, f"forecast MAE {f['mae_model']:.3f} worse than champion {cf:.3f} (+{FORECAST_TOLERANCE:.0%})"
-    return True, f"per-flight {c['mae_model']:.3f} <= {cp:.3f}, forecast {f['mae_model']:.3f} vs {cf:.3f}"
+    if mae(cand) > mae(champ) * (1 + tol):
+        return False, f"MAE {mae(cand):.3f} worse than champion {mae(champ):.3f}" + (f" (+{tol:.0%} allowed)" if tol else "")
+    return True, f"MAE {mae(cand):.3f} vs champion {mae(champ):.3f}"
 
 
-def _register(pf: dict, fc: dict, promote: bool) -> None:
-    """MLflow Model Registry: every challenger becomes a version; the promoted one gets alias 'champion'."""
+def _register(kind: str, meta: dict, promote: bool) -> None:
+    """MLflow Model Registry: every challenger becomes a version; a promoted one gets alias 'champion'."""
+    uri = meta.get("model_uri") if kind == "per_flight" else meta.get("model_uris", {}).get("30")
+    if not uri:
+        return
     try:
         import mlflow
-        client = mlflow.MlflowClient()
-        for key, uri in (("per_flight", pf.get("model_uri")), ("forecast", fc.get("model_uris", {}).get("30"))):
-            if not uri:
-                continue
-            mv = mlflow.register_model(uri, REGISTRY[key])
-            if promote:
-                client.set_registered_model_alias(REGISTRY[key], "champion", mv.version)
-            log("registered", model=REGISTRY[key], version=mv.version, champion=promote)
+        mv = mlflow.register_model(uri, REGISTRY[kind])
+        if promote:
+            mlflow.MlflowClient().set_registered_model_alias(REGISTRY[kind], "champion", mv.version)
+        log("registered", model=REGISTRY[kind], version=mv.version, champion=promote)
     except Exception as e:  # the registry is bookkeeping; never block a promotion on it
         log("registry failed", error=repr(e))
 
 
 def retrain(base: Path = DATA, force: bool = False, note: str = "") -> bool:
+    """Train both challengers, gate each against its champion, promote independently.
+    Returns True if anything was promoted."""
     days = eligible_days(base)
     fp = fingerprint(days)
-    champ_pf, champ_fc = _meta(MODELS / "latest"), _meta(MODELS / "forecast")
-    if not force and champ_pf and champ_pf.get("evaluated_fingerprint") == fp:
+    champs = {k: _meta(MODELS / d) for k, (d, *_) in KINDS.items()}
+    if not force and all(c and c.get("evaluated_fingerprint") == fp for c in champs.values()):
         log("retrain skipped: no new eligible data and no code change", eligible_days=len(days), fingerprint=fp)
         return False
     if not benchmark_days(base):
@@ -122,36 +131,34 @@ def retrain(base: Path = DATA, force: bool = False, note: str = "") -> bool:
     log("retrain started", eligible_days=len(days), fingerprint=fp, candidate=str(cand))
     T.main(common + ["--bundle-dir", str(cand / "latest")])
     FC.main(common + ["--bundle-dir", str(cand / "forecast")])
-    pf, fc = _meta(cand / "latest"), _meta(cand / "forecast")
-    ok, why = gate(champ_pf, champ_fc, pf, fc)
-    note = note or ("scheduled retrain: new eligible data" if champ_pf else "first model")
-    T.append_history(T.history_row(pf, note, promoted=ok, gate=why, eligible_days=len(days)))
-    T.append_history(FC.history_row(fc, note, promoted=ok, gate=why, eligible_days=len(days)))
-    _register(pf, fc, ok)
-    if ok:
-        for m in (pf, fc):
-            m["data_fingerprint"] = m["evaluated_fingerprint"] = fp   # trained on / last evaluated
-            m["promoted_at"] = stamp
-        (cand / "latest" / "meta.json").write_text(json.dumps(pf, indent=1))
-        (cand / "forecast" / "meta.json").write_text(json.dumps(fc, indent=1))
-        archive = MODELS / "archive" / stamp
-        archive.mkdir(parents=True, exist_ok=True)
-        for name in ("latest", "forecast"):
-            if (MODELS / name).exists():
-                (MODELS / name).rename(archive / name)
-            (cand / name).rename(MODELS / name)
-        shutil.rmtree(cand, ignore_errors=True)
-        log("PROMOTED", reason=why, per_flight_mae=pf["test"]["mae_model"],
-            forecast_mae=fc["horizons"]["30"]["test"]["mae_model"])
-    else:
-        # remember that this data was evaluated, so the same challenger is not retrained every day
-        if champ_pf:
-            champ_pf["evaluated_fingerprint"] = fp
-            champ_pf.setdefault("rejected", []).append({"at": stamp, "reason": why})
-            (MODELS / "latest" / "meta.json").write_text(json.dumps(champ_pf, indent=1))
-        shutil.rmtree(cand, ignore_errors=True)
-        log("not promoted", reason=why)
-    return ok
+    note = note or ("scheduled retrain: new eligible data" if champs["per_flight"] else "first model")
+    promoted = []
+    for kind, (dirname, *_) in KINDS.items():
+        meta, champ = _meta(cand / dirname), champs[kind]
+        ok, why = gate(kind, champ, meta)
+        row = (T.history_row if kind == "per_flight" else FC.history_row)(
+            meta, note, promoted=ok, gate=why, eligible_days=len(days))
+        T.append_history(row)
+        _register(kind, meta, ok)
+        if ok:
+            meta["data_fingerprint"] = meta["evaluated_fingerprint"] = fp   # trained on / last evaluated
+            meta["promoted_at"] = stamp
+            (cand / dirname / "meta.json").write_text(json.dumps(meta, indent=1))
+            archive = MODELS / "archive" / stamp
+            archive.mkdir(parents=True, exist_ok=True)
+            if (MODELS / dirname).exists():
+                (MODELS / dirname).rename(archive / dirname)
+            (cand / dirname).rename(MODELS / dirname)
+            promoted.append(kind)
+            log("PROMOTED", model=kind, reason=why)
+        else:
+            if champ:   # remember that this data was evaluated, so it is not retrained every day
+                champ["evaluated_fingerprint"] = fp
+                champ.setdefault("rejected", []).append({"at": stamp, "reason": why})
+                (MODELS / dirname / "meta.json").write_text(json.dumps(champ, indent=1))
+            log("not promoted", model=kind, reason=why)
+    shutil.rmtree(cand, ignore_errors=True)
+    return bool(promoted)
 
 
 def post_promotion(base: Path = DATA) -> None:
@@ -189,7 +196,8 @@ def main(argv: list[str] | None = None) -> None:
         refresh()
     elif args.cmd == "retrain":
         refresh()
-        retrain(force=args.force, note=args.note)
+        if retrain(force=args.force, note=args.note):
+            post_promotion()
     elif args.cmd == "monitor":
         refresh()
         M.run(DATA, args.day or yesterday)

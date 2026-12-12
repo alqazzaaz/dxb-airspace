@@ -11,7 +11,7 @@ ENV DATA_DIR=/data
 FROM base AS jobs
 RUN pip install --no-cache-dir ".[ml,geo]"
 USER app
-ENV MLFLOW_TRACKING_URI=sqlite:////data/mlflow/mlflow.db MLFLOW_DISABLE_AGENT_HINT=1
+ENV MLFLOW_TRACKING_URI=sqlite:////data/mlflow/mlflow.db MLFLOW_DISABLE_AGENT_HINT=1 GIT_PYTHON_REFRESH=quiet
 CMD ["python", "-m", "airspace.pipeline", "--help"]
 
 # collector, archive importer, API + map (small image). Last stage = default target.

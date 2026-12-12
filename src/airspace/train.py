@@ -30,7 +30,8 @@ import xgboost as xgb
 from airspace import features as F
 
 DUBAI_TZ = "Asia/Dubai"
-BENCH = ("2025-12-21", "2025-12-31")     # frozen benchmark (test) days; never change, never train on
+BENCH = ("2025-12-21", "2025-12-31")
+MAX_VAL_DAYS = 7     # frozen benchmark (test) days; never change, never train on
 DATA_DIR = Path(os.environ.get("DATA_DIR", "data"))
 HISTORY = DATA_DIR / "models" / "history.jsonl"
 
@@ -53,7 +54,9 @@ def split_days(days: list[str], val_frac: float = 0.15, bench=BENCH) -> tuple[li
     before = [d for d in days if d < bench[0]]
     if not test or len(before) < 3:
         raise SystemExit(f"need benchmark days {bench} and >= 3 earlier full-coverage days")
-    n_val = max(1, round(len(before) * val_frac))
+    # validation is only for early stopping: cap it, so the most recent days (closest to the test period)
+    # stay in training (with 189 days, 15% would have moved all of late Nov/Dec into validation)
+    n_val = max(1, min(round(len(before) * val_frac), MAX_VAL_DAYS))
     return before[:-n_val], before[-n_val:], test
 
 
