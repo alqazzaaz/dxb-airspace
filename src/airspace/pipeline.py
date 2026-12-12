@@ -26,6 +26,7 @@ import hashlib
 import json
 import os
 import shutil
+import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -141,12 +142,15 @@ def retrain(base: Path = DATA, force: bool = False, note: str = "") -> bool:
     common = ["--data-dir", str(base), "--arrivals", str(base / "derived" / "arrivals_dxb.parquet"),
               "--min-coverage", str(MIN_COVERAGE), "--no-history"]
     log("retrain started", eligible_days=len(days), fingerprint=fp, candidate=str(cand))
+    # the live model must never block the other two: own process (and first, while this one is still small),
+    # so even an out-of-memory kill only loses the live model
+    rc = subprocess.run([sys.executable, "-m", "airspace.train_live", *common,
+                         "--bundle-dir", str(cand / "live"), "--poll-s", str(LIVE_POLL_S)]).returncode
+    if rc != 0:
+        log("live model training failed", exit_code=rc)   # -9 / 137 = killed (memory)
+        shutil.rmtree(cand / "live", ignore_errors=True)
     T.main(common + ["--bundle-dir", str(cand / "latest")])
     FC.main(common + ["--bundle-dir", str(cand / "forecast")])
-    try:   # the live model must never block the other two
-        TL.main(common + ["--bundle-dir", str(cand / "live"), "--poll-s", str(LIVE_POLL_S)])
-    except Exception as e:
-        log("live model training failed", error=repr(e)[:300])
     note = note or ("scheduled retrain: new eligible data" if champs["per_flight"] else "first model")
     promoted = []
     for kind, dirname in KINDS.items():

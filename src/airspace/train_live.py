@@ -27,21 +27,25 @@ DEST_THRESHOLD = 0.5   # show a live prediction only if the aircraft is more lik
 MATCH_S = 300          # a crossing belongs to a DXB arrival if its entry is within 5 min of the true entry
 
 
-def load_points(data_dir: Path, day: str) -> pd.DataFrame | None:
+def load_points(data_dir: Path, day: str, poll_s: int, since: float | None = None) -> pd.DataFrame | None:
+    """One archive day, thinned to the live poll rate right away (keeps memory low on the small server).
+    Poll slots never cross midnight, so thinning day by day gives the same result as thinning both together."""
     f = data_dir / "adsblol" / "traces" / f"date={day}" / "part-0.parquet"
-    return pd.read_parquet(f, columns=LT.POINT_COLS) if f.exists() else None
+    if not f.exists():
+        return None
+    p = pd.read_parquet(f, columns=LT.POINT_COLS, filters=[("t", ">=", since)] if since is not None else None)
+    return LT.thin(p, poll_s)
 
 
 def simulate_day(data_dir: Path, day: str, poll_s: int):
     """(crossings detected on `day`, landings) from the thinned archive, incl. the previous evening."""
-    p = load_points(data_dir, day)
-    if p is None:
+    q = load_points(data_dir, day, poll_s)
+    if q is None:
         return None
     d0 = pd.Timestamp(day, tz="UTC").timestamp()
-    prev = load_points(data_dir, str(date.fromisoformat(day) - timedelta(days=1)))
+    prev = load_points(data_dir, str(date.fromisoformat(day) - timedelta(days=1)), poll_s, since=d0 - 3 * 3600)
     if prev is not None:
-        p = pd.concat([prev[prev.t >= d0 - 3 * 3600], p])
-    q = LT.thin(p, poll_s)
+        q = pd.concat([prev, q]).sort_values("t", kind="stable")
     cr, ld = LT.crossings(q, poll_s), LT.landings(q, poll_s)
     return cr, ld, cr[(cr.detect_t >= d0) & (cr.detect_t < d0 + 86400) & cr.valid_entry]
 
