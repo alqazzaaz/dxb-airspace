@@ -746,9 +746,12 @@ function renderAccuracy() {
     if (replay && simT >= replay.frames[replay.frames.length - 1].t) seek(replay.frames[0].t);
     setPlaying(!playing);
   };
-  document.querySelectorAll(".speed button").forEach(b => b.onclick = () => {
+  const speedBtns = [...document.querySelectorAll(".speed button")];
+  speedBtns.forEach((b, i) => b.onclick = () => {
+    // phones show only the active speed: tapping it cycles 60x -> 300x -> 900x
+    if (b.classList.contains("active") && matchMedia("(max-width: 820px)").matches) b = speedBtns[(i + 1) % speedBtns.length];
     speed = +b.dataset.speed;
-    document.querySelectorAll(".speed button").forEach(x => x.classList.toggle("active", x === b));
+    speedBtns.forEach(x => x.classList.toggle("active", x === b));
   });
   const syms = document.querySelectorAll(".symbology button");
   const setSym = v => { SYMBOL = v; localStorage.setItem("symbology", v); syms.forEach(b => b.setAttribute("aria-checked", b.dataset.sym === v)); };
@@ -760,7 +763,7 @@ function renderAccuracy() {
   $("sheet-handle").onclick = () => {
     const open = $("panel").classList.toggle("open");
     $("sheet-handle").setAttribute("aria-expanded", open);
-    $("sheet-label").textContent = open ? "Close" : "Details";
+    $("sheet-label").textContent = open ? "Hide details" : "Show details";
     if (!open) $("panel").scrollTop = 0;
   };
   if (new URLSearchParams(location.search).get("sheet") === "open") $("sheet-handle").click();
