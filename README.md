@@ -6,14 +6,16 @@
 
 **Live demo:** https://dxb-airspace.alqazzaaz.com · **Status:** v1, December 2026
 
-![map screenshot](docs/img/map.png) <!-- TODO: add screenshot (no identifiers visible) -->
+![Replay of 30 Dec 2025 at 04:30 Dubai time](docs/img/map.png)
 
 ## What it does
 
 When an arriving aircraft enters a 40 NM ring around Dubai International (DXB), the system predicts how
 many minutes **longer than an unimpeded approach** it will need until touchdown. A second model warns
-30–60 minutes ahead when the arrival flow is about to become congested. Both run as a service with a live
-map, a replay mode on held-out days, daily model monitoring and automatic, gated retraining.
+30 minutes ahead when the arrival flow is about to become congested. Both run as a service with a map
+that replays held-out days with the model's predictions, plus daily model monitoring and automatic, gated
+retraining. The live view shows current traffic (delayed 5 min), estimated coverage and the typical value
+for the hour; live per-flight predictions are not built yet.
 
 The target is a standard aviation KPI, not an invented one: EUROCONTROL's **Additional ASMA time**
 (ICAO GANP **KPI08**, "additional time in terminal airspace"). It measures arrival queuing in the
@@ -21,24 +23,59 @@ terminal area: holding, vectoring and speed control.
 
 ## Results
 
-Final numbers are filled in once, after the last training run (see *Evaluation* for why only once).
+Scored once on the held-out report days (21–31 Dec 2025), after all decisions were made on the selection
+period (see *Evaluation*). MAE in minutes of additional time per arrival.
 
-| Model | Held-out report days | Model MAE | Best simple rule | |
+| Model | Model MAE | Best simple rule | Improvement |
+|---|---|---|---|
+| Per-flight, predicted at ring entry (6,614 arrivals) | **2.72** | 5.02 (persistence) | 46 % |
+| Forecast: mean of arrivals entering 30–60 min ahead | **3.13** | 3.75 (hour of day) | 17 % |
+| Forecast: 60–90 min ahead (not shown on the page) | 3.47 | 3.75 (hour of day) | 7 % |
+
+| Early warning "Heavy or worse" (30–60 min ahead) | Precision | Recall |
+|---|---|---|
+| Model | 0.79 | 0.58 |
+| Typical value for the hour | 0.76 | 0.55 |
+
+Simple rules = predict the recent average of landed flights (persistence) or the typical value for that hour
+of day. For scale: always predicting zero extra time gives an MAE of 9.3 min on the report days.
+
+**Walk-forward backtest.** To check that the result is not specific to late December, the per-flight model
+was retrained month by month on all earlier usable days (expanding window) and tested on the next month.
+95 % confidence intervals come from a bootstrap over days.
+
+| Test month | Training days | Model MAE | Best simple rule | Gain [95 % CI] |
 |---|---|---|---|---|
-| Per-flight (at ring entry) | 21–31 Dec 2025 | _TBD_ | _TBD_ | |
-| Early warning, window 30–60 min ahead | 21–31 Dec 2025 | _TBD_ | _TBD_ | |
+| Aug 2025 | 31 | 2.46 | 3.56 | 1.09 [0.88, 1.38] |
+| Sep 2025 | 53 | 2.17 | 4.01 | 1.83 [1.65, 2.07] |
+| Oct 2025 | 75 | 2.06 | 3.63 | 1.56 [1.48, 1.65] |
+| Nov 2025 | 105 | 2.30 | 4.11 | 1.81 [1.61, 2.06] |
+| **Pooled** | | **2.24** | 3.84 | **1.60 [1.49, 1.72]** |
 
-Simple rules = predict the recent average (persistence) or the typical value for that hour of day.
+The 30-min forecast gains less but consistently: pooled 2.22 vs 2.50 min, gain 0.28 [0.23, 0.33].
+
+**Learning curve** (scored on the selection period): 7 training days 3.39 min, 30 days 2.60, 60 days 2.56,
+133 days 2.52. It flattens after about two months, so more of the same kind of data helps little.
 
 **Where it fails, honestly:**
 - **Coverage.** The data comes from volunteer receivers. Some months see almost every DXB arrival, others
-  only ~25 % (December 2026 live). Counting features then undercount traffic. A coverage-degradation
-  experiment (randomly hiding 25–75 % of aircraft on the test days) shows where the per-flight model stops
-  beating the simple rules. Below that coverage the live page falls back to the time-of-day baseline and
-  says so.
+  only ~25 %. Counting features then undercount traffic. A coverage-degradation experiment (randomly hiding
+  aircraft on the report days) shows where the model stops beating the simple rules:
+
+  | Aircraft visible | 100 % | 75 % | 50 % | 25 % |
+  |---|---|---|---|---|
+  | Model MAE | 2.72 | 3.72 | 4.76 | 5.73 |
+  | Persistence | 5.02 | 5.03 | 5.05 | 5.17 |
+
+  The model needs at least ~50 % coverage. Live coverage in late 2026 is mostly below the full-coverage
+  threshold, which is why the live view shows the time-of-day baseline and the estimated coverage.
+- **The worst days are the most congested ones.** On the five worst backtest days (12–14 extra min per
+  arrival on average) the model still roughly halves the error of the hour-of-day rule, but its absolute
+  error is 3–6 min, highest exactly when congestion matters most.
 - **Lead time.** The per-flight prediction is made at ring entry, a median of ~17 min before landing.
   The early-warning model has no schedule data, so it cannot see a bank of arrivals that has not
-  started yet. Its gain over the time-of-day rule is modest.
+  started yet. Its gain over the time-of-day rule is modest: the warning catches slightly more heavy
+  periods with slightly fewer false alarms, not dramatically more.
 - **Not modelled:** weather, runway closures, special events. Reasons for congestion are not claimed.
 
 ## How it works
@@ -84,7 +121,16 @@ Chronological, by day, with three disjoint periods:
 
 The served model is refit on train + selection with the number of trees chosen on selection. Days count
 as usable when the DXB landing count shows near-full coverage **and** at least 60 % of arrivals got a
-valid label. A learning curve (models trained on 7 to 240 days) is scored on the selection period.
+valid label. A learning curve (models trained on 7 to 133 days) is scored on the selection period.
+Hyperparameters were tuned with Optuna (40 trials per model) on the selection period only; tuning improved
+selection MAE by about 1–2 %, far less than adding data did.
+
+**Data used.** 520 days were imported (Oct 2024 – Mar 2025, Jul 2025 – Dec 2026). 161 of them are usable,
+all from Jul – Dec 2025 (133 train, 17 selection, 11 report). The Oct 2024 – Mar 2025 archive shows near-full
+landing counts, but its tracks are sparser: only ~20–28 % of arrivals have a continuous track across the
+ring and down to touchdown, so those days fail the 60 % valid-label rule. 2026 days fail the coverage
+threshold. Eight days could not be imported on the small server (out of memory) and one archive day does
+not exist; they are simply missing.
 
 ## MLOps
 
