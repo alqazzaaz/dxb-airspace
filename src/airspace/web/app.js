@@ -762,6 +762,9 @@ function renderAccuracy() {
   // phones: the panel is a bottom sheet
   $("sheet-handle").onclick = () => {
     const open = $("panel").classList.toggle("open");
+    // half-height sheet: shift the map so the airport and ring stay in the visible top half
+    const shift = ($("panel").offsetHeight - $("sheet-handle").offsetHeight) / 2;
+    map.panBy([0, open ? shift : -shift], { animate: true, duration: .3 });
     $("sheet-handle").setAttribute("aria-expanded", open);
     $("sheet-label").textContent = open ? "Hide details" : "Show details";
     if (!open) $("panel").scrollTop = 0;

@@ -279,7 +279,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
   .chart-title { font-size: 10px; letter-spacing: .04em; }
 
   .panel {
-    top: auto; left: 0; right: 0; bottom: 0; width: auto; height: 78%; gap: 8px; padding: 0 8px 8px;
+    top: auto; left: 0; right: 0; bottom: 0; width: auto; height: 52%; gap: 8px; padding: 0 8px 8px;
     background: var(--bg); border-top: 1px solid var(--line-2); z-index: 1000;
     overflow: hidden; transform: translateY(calc(100% - var(--peek)));
     transition: transform .3s var(--ease);
