@@ -56,6 +56,30 @@ def _alert(msg: str, report: dict) -> None:
     sentry_sdk.flush(5)
 
 
+def evaluate_live(base: Path, day: str, arr: pd.DataFrame) -> dict | None:
+    """Live predictions made on `day` (liveserve log) vs the real extra time from the archive labels."""
+    f = Path(os.environ.get("LIVE_DIR", base / "live")) / f"predictions-{day}.jsonl"
+    lb = base / "models" / "live"
+    if not f.exists() or not (lb / "meta.json").exists():
+        return None
+    meta = json.loads((lb / "meta.json").read_text())
+    ref = pd.Series(meta["references_s"], dtype=float)
+    P = pd.read_json(f, lines=True)
+    if P.empty:
+        return None
+    t = arr[arr.valid & arr.combo.isin(ref.index)].copy()
+    t["y"] = (t.transit_s - t.combo.map(ref)) / 60
+    m = P.merge(t[["hex", "entry_t", "y"]].rename(columns={"entry_t": "true_entry"}), on="hex")
+    m = m[(m.true_entry - m.entry_t).abs() <= 300].drop_duplicates(["hex", "entry_t"])
+    out = {"n_predictions": int(len(P)), "n_checked": int(len(m))}
+    if len(m):
+        mean = meta["train_mean_min"]
+        out.update(mae_model=round(mae(m.y, m.pred), 3),
+                   mae_hour_mean=round(mae(m.y, m.hour.map(lambda h: meta["hour_mean_min"].get(str(h), mean))), 3),
+                   mae_persistence=round(mae(m.y, m.persistence.fillna(mean)), 3))
+    return out
+
+
 def evaluate_day(base: Path, day: str, pf: B.Bundle, fb: B.ForecastBundle) -> dict:
     prev = str(date.fromisoformat(day) - timedelta(days=1))
     arr = A.load(base, [prev, day])
@@ -83,6 +107,8 @@ def evaluate_day(base: Path, day: str, pf: B.Bundle, fb: B.ForecastBundle) -> di
             "mae_persistence": round(mae(y, X.recent_add_mean_60.fillna(pf.meta["train_mean_min"])), 3)}
         prof = pf.meta.get("feature_profile", {})
         report["psi"] = {f: round(psi(p, X[f]), 3) for f, p in prof.items() if f in X and f not in NO_DRIFT}
+
+    report["live"] = evaluate_live(base, day, arr)
 
     # 30-min forecast at the 15-min issue times of the day
     st = FC.State(arr, pd.Series(fb.meta["references_s"], dtype=float))

@@ -502,24 +502,38 @@ async function refreshLive() {
   const keep = [...live.snaps.keys()].sort((a, b) => a - b).slice(-6);
   for (const t of [...live.snaps.keys()]) if (!keep.includes(t)) live.snaps.delete(t);
 
-  $("status-label").textContent = "Typical extra time at this hour";
-  const L = setLevel("level-text", "level-swatch", d.baseline_min);
+  const lm = d.live_model, useModel = !!(lm && d.model_usable);
+  if (!useModel) for (const m of live.snaps.values()) for (const dot of m.values()) dot[4] = null;
   $("trend").textContent = "";
-  $("status-lead").textContent = `At ${String(d.hour).padStart(2, "0")}:00 Dubai time, arrivals typically need about ` +
-    `${mins(d.baseline_min)} longer than a straight-in approach.`;
-  $("status-sub").textContent = "This is the typical value from the training period, not a live prediction.";
+  if (useModel && lm.now_pred != null) {
+    $("status-label").textContent = "Arrival congestion status · live";
+    setLevel("level-text", "level-swatch", lm.now_pred);
+    $("status-lead").textContent = `Arrivals that entered the Dubai area in the last 30 min are expected to need about ` +
+      `${mins(lm.now_pred)} longer than a straight-in approach.`;
+    $("status-sub").textContent = `Live model estimate. Typical for ${String(d.hour).padStart(2, "0")}:00: about ${mins(d.baseline_min)}. ` +
+      `${lm.n_in_ring} predicted arrival${lm.n_in_ring === 1 ? "" : "s"} inside the 40 NM ring.`;
+  } else {
+    $("status-label").textContent = "Typical extra time at this hour";
+    setLevel("level-text", "level-swatch", d.baseline_min);
+    $("status-lead").textContent = `At ${String(d.hour).padStart(2, "0")}:00 Dubai time, arrivals typically need about ` +
+      `${mins(d.baseline_min)} longer than a straight-in approach.`;
+    $("status-sub").textContent = useModel ? "No arrivals entered the area in the last 30 minutes, so this is the typical value for the hour."
+      : "This is the typical value from the training period, not a live prediction.";
+  }
   setLevel("fc-text", "fc-swatch", null);
-  $("fc-lead").textContent = "Not available in live mode yet: the forecast needs live landing data, which is planned.";
+  $("fc-lead").textContent = "Not available in live mode yet.";
   $("outlook-card").classList.remove("alert");
   $("outlook-label").textContent = "Early warning · next 30–60 min";
-  const q = d.quality;
+  const q = d.quality, t = d.live_model_test;
   const card = $("coverage-card");
   card.hidden = false;
   card.classList.toggle("warn", !d.model_usable);
   const seen = q ? `Yesterday (${q.day}) the public receivers saw ${q.landings} DXB landings, ` +
     `and ${Math.round(q.complete_share * 100)}% of arrivals were tracked completely. ` : "No recent data check available. ";
-  card.textContent = seen + (d.model_usable
-    ? "That is enough data for the model, but live predictions are not built yet, so this is the typical value for the hour."
+  card.textContent = seen + (useModel
+    ? `That is enough data, so live predictions are shown. The live feed gives one position every ${d.poll_s ?? 180} s, so a separate live model is used` +
+      (t ? `; on held-out days it was off by about ${t.mae_model.toFixed(1)} min, vs ${Math.min(t.mae_persistence, t.mae_hour_mean).toFixed(1)} for the best simple rule.` : ".")
+    : d.model_usable ? "That is enough data, but the live model is not available right now, so this is the typical value for the hour."
     : "That is too little data for reliable predictions, so live mode shows the typical value for the hour.") +
     " The map shows only the aircraft the receivers can see." + (d.last_error ? ` Last poll: ${d.last_error}.` : "");
   if (!d.snapshots.length) $("status-sub").textContent += " Waiting for the first delayed aircraft snapshot…";
@@ -678,7 +692,10 @@ function renderMonitoring(d) {
   $("mon-card").hidden = false;
   const st = r => r.status === "ok" ? "OK" : r.status === "alert" ? "Alert" : "Too little data";
   const pf = r => r.per_flight ? `${r.per_flight.mae_model.toFixed(1)} <span class="muted">/ ${r.per_flight.mae_hour_mean.toFixed(1)}</span>` : "–";
-  $("mon-table").innerHTML = `<caption>Error: model / typical value of the hour (min)</caption>` +
+  const lv = reps.find(r => r.live?.mae_model != null)?.live;
+  const liveTxt = lv ? `. Live predictions (${lv.n_checked} checked): ${lv.mae_model.toFixed(1)} min vs ` +
+    `${Math.min(lv.mae_hour_mean, lv.mae_persistence).toFixed(1)} for the best simple rule` : "";
+  $("mon-table").innerHTML = `<caption>Error: model / typical value of the hour (min)${liveTxt}</caption>` +
     `<tr><th>Day</th><th title="DXB landings seen · share of arrivals tracked completely">Data</th><th>Error</th><th>Status</th></tr>` +
     reps.map(r => `<tr title="${esc((r.alerts || []).join("; "))}"><td>${r.day.slice(5)}</td>` +
       `<td>${r.quality ? `${r.quality.landings} · ${Math.round(r.quality.complete_share * 100)}%` : "–"}</td><td>${pf(r)}</td>` +

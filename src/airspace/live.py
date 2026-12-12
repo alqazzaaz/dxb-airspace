@@ -2,9 +2,11 @@
 
 - Polls /v2/point around DXB every POLL_S (180 s without a key = 480 req/day, under the 500/day
   keyless limit; 90 s with ADSBLOL_API_KEY = 960/day, under the 1,000/day key limit).
-- Keeps only airborne aircraft with an allowlisted airline callsign (same rule as everywhere).
-- Stores ONLY rounded positions, no identifiers, and serves the newest snapshot that is at least
-  DELAY_S old, so the public map never shows aircraft in real time.
+- Keeps only aircraft with an allowlisted airline callsign (same rule as everywhere).
+- Snapshots for the map hold ONLY rounded positions of airborne aircraft, no identifiers, and the newest
+  snapshot served is at least DELAY_S old, so the public map never shows aircraft in real time.
+- If a live model bundle exists (airspace.train_live), the last 3 h of positions are kept IN MEMORY to
+  compute live predictions (airspace.liveserve); dots of predicted aircraft carry the predicted minutes.
 """
 
 import logging
@@ -13,7 +15,9 @@ import secrets
 import threading
 import time
 from collections import deque
+from pathlib import Path
 
+import pandas as pd
 import requests
 
 from airspace.airlines import AirlineFilter
@@ -25,6 +29,8 @@ DXB = (25.2528, 55.3644)
 RADIUS_NM = 70           # a bit beyond the 40 NM ring
 DELAY_S = 300
 MAX_POS_AGE_S = 60       # ignore positions older than this (seen_pos)
+LIVE_BUNDLE = Path(os.environ.get("DATA_DIR", "data")) / "models" / "live"
+TRACK_S = 3 * 3600       # positions kept in memory for the live engine
 
 
 class LivePoller:
@@ -42,6 +48,53 @@ class LivePoller:
         self._anon_day: str | None = None
         self.stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self.track: dict[str, deque] = {}       # hex -> recent positions (memory only)
+        self.predictor = None
+        self._bundle_mtime: float | None = None
+        self.summary: dict | None = None
+
+    def _load_predictor(self) -> None:
+        """(Re)load the live model when its bundle appears or changes (after a promoted retrain)."""
+        f = LIVE_BUNDLE / "meta.json"
+        try:
+            m = f.stat().st_mtime if f.exists() else None
+            if m != self._bundle_mtime:
+                from airspace.liveserve import LivePredictor
+                self.predictor = LivePredictor(LIVE_BUNDLE) if m else None
+                self._bundle_mtime = m
+        except Exception as e:   # no model -> map without predictions, never a broken poller
+            self.predictor, self._bundle_mtime = None, None
+            log.warning("live model not loaded", extra={"fields": {"error": repr(e)[:200]}})
+
+    def _remember(self, hx: str, ac: dict, now: float) -> None:
+        """Keep the position for the live engine, at most one per model poll interval (so a faster key
+        poll still gives the model the spacing it was trained on)."""
+        step = self.predictor.poll_s if self.predictor else self.poll_s
+        q = self.track.setdefault(hx, deque())
+        t = now - float(ac.get("seen_pos") or 0)
+        if q and t - q[-1][2] < step - 30:
+            return
+        ground = ac.get("alt_baro") == "ground"
+        q.append((hx, (ac.get("flight") or "").strip(), t, ac["lat"], ac["lon"],
+                  None if ground else ac.get("alt_baro"), ground, ac.get("gs"), ac.get("track")))
+        while q and q[0][2] < now - TRACK_S:
+            q.popleft()
+
+    def _predict(self, now: float) -> dict[str, float]:
+        for hx in [h for h, q in self.track.items() if not q or q[-1][2] < now - TRACK_S]:
+            del self.track[hx]
+        if not self.predictor:
+            self.summary = None
+            return {}
+        try:
+            pts = pd.DataFrame([p for q in self.track.values() for p in q], columns=_POINT_COLS)
+            pts[["alt_baro_ft", "gs_kt", "track_deg"]] = pts[["alt_baro_ft", "gs_kt", "track_deg"]].astype(float)
+            preds, self.summary = self.predictor.predict(pts, now)
+            return preds
+        except Exception as e:
+            self.summary = None
+            log.warning("live prediction failed", extra={"fields": {"error": repr(e)[:200]}})
+            return {}
 
     def poll_once(self) -> None:
         r = self.session.get(URL.format(lat=DXB[0], lon=DXB[1], radius=RADIUS_NM), timeout=20)
@@ -52,23 +105,29 @@ class LivePoller:
         day = time.strftime("%Y-%m-%d", time.gmtime(now))
         if day != self._anon_day:  # fresh random ids every UTC day
             self._anon, self._anon_day = {}, day
-        dots = []
+        self._load_predictor()
+        seen = []
         for ac in r.json().get("ac", []):
-            if ac.get("lat") is None or ac.get("alt_baro") == "ground":
-                continue
-            if (ac.get("seen_pos") or 0) > MAX_POS_AGE_S:
+            if ac.get("lat") is None or (ac.get("seen_pos") or 0) > MAX_POS_AGE_S:
                 continue
             keep, _ = self.filter.classify((ac.get("flight") or "").strip())
             if keep:
-                # random id (kept in memory only) so the map can glide a plane between snapshots
-                aid = self._anon.setdefault(ac.get("hex", ""), secrets.randbelow(10**9))
-                track = ac.get("track")
-                dots.append([aid, round(ac["lat"], 3), round(ac["lon"], 3),
-                             None if track is None else int(round(track))])
-        self.snapshots.append((now, dots))
+                hx = ac.get("hex", "")
+                self._remember(hx, ac, now)
+                if ac.get("alt_baro") != "ground":
+                    seen.append((hx, ac))
+        preds = self._predict(now)
+        dots = []
+        for hx, ac in seen:
+            # random id (kept in memory only) so the map can glide a plane between snapshots
+            aid = self._anon.setdefault(hx, secrets.randbelow(10**9))
+            track = ac.get("track")
+            dots.append([aid, round(ac["lat"], 3), round(ac["lon"], 3),
+                         None if track is None else int(round(track)), preds.get(hx)])
+        self.snapshots.append((now, dots, self.summary))
         self.last_error = None
 
-    def delayed(self, now: float | None = None) -> list[tuple[float, list]]:
+    def delayed(self, now: float | None = None) -> list[tuple]:
         """The last two snapshots that are at least DELAY_S old (older first), so the map can
         animate from one to the other while staying >= DELAY_S behind real time."""
         cutoff = (now or time.time()) - DELAY_S
@@ -97,3 +156,6 @@ class RateLimited(Exception):
     def __init__(self, retry_after_s: int):
         super().__init__(retry_after_s)
         self.retry_after_s = retry_after_s
+
+
+_POINT_COLS = ["hex", "callsign", "t", "lat", "lon", "alt_baro_ft", "on_ground", "gs_kt", "track_deg"]

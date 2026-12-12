@@ -65,3 +65,30 @@ def load_forecast(path: str | Path = "data/models/forecast") -> ForecastBundle:
         m.load_model(path / f"model_h{h}.json")
         models[int(h)] = m
     return ForecastBundle(models, meta)
+
+
+@dataclass
+class LiveBundle:
+    """Written by airspace.train_live: extra-time model on live-feed inputs + "is it a DXB arrival?" model."""
+    model: xgb.XGBRegressor
+    dest: xgb.XGBClassifier
+    meta: dict
+
+    @property
+    def ref(self) -> pd.Series:
+        return pd.Series(self.meta["references_s"], dtype=float)
+
+    @property
+    def typical_hourly(self) -> pd.Series:
+        return pd.Series({int(k): v for k, v in self.meta["typical_hourly"].items()}).sort_index()
+
+    def hour_mean(self, hour: int) -> float:
+        return float(self.meta["hour_mean_min"].get(str(hour), self.meta["train_mean_min"]))
+
+
+def load_live(path: str | Path = "data/models/live") -> LiveBundle:
+    path = Path(path)
+    model, dest = xgb.XGBRegressor(), xgb.XGBClassifier()
+    model.load_model(path / "model.json")
+    dest.load_model(path / "dest.json")
+    return LiveBundle(model, dest, json.loads((path / "meta.json").read_text()))

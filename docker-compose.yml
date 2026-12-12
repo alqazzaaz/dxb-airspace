@@ -29,13 +29,15 @@ services:
     environment:
       DATA_DIR: /data
       STATS_DIR: /stats
+      LIVE_DIR: /live
     volumes:
-      - ./data:/data:ro         # reads bundle, replay files, manifests; writes nothing
+      - ./data:/data:ro         # reads bundles, replay files, manifests; writes nothing
       - ./stats:/stats          # anonymous visit counts (airspace.visits); read: docker compose exec api python -m airspace.visits
+      - ./live:/live            # private log of live predictions for the daily check (never served, kept 14 days)
     ports:
       - "127.0.0.1:8000:8000"
     command: ["uvicorn", "airspace.api:app", "--host", "0.0.0.0", "--port", "8000", "--log-level", "warning"]
-    mem_limit: 256m
+    mem_limit: 400m
     logging:
       driver: json-file
       options:
@@ -92,8 +94,10 @@ services:
     env_file: .env              # only SENTRY_DSN is used (monitoring alerts)
     environment:
       DATA_DIR: /data
+      LIVE_DIR: /live
     volumes:
       - ./data:/data
+      - ./live:/live:ro         # live prediction log, checked by the daily monitor
     working_dir: /data/mlflow   # MLflow sqlite db + artifacts live here, next to the data
     mem_limit: 900m
     command: ["python", "-m", "airspace.pipeline", "daily"]

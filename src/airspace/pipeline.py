@@ -33,12 +33,15 @@ from pathlib import Path
 from airspace import arrivals as A
 from airspace import features as F
 from airspace import forecast as FC
+from airspace import livetrack as LT
 from airspace import train as T
+from airspace import train_live as TL
 
 DATA = Path(os.environ.get("DATA_DIR", "data"))
 MODELS = DATA / "models"
 MIN_COVERAGE = 550              # DXB landings/day counted as full coverage (see CLAUDE.md coverage scans)
-REGISTRY = {"per_flight": "dxb-per-flight", "forecast": "dxb-forecast-h30"}
+REGISTRY = {"per_flight": "dxb-per-flight", "forecast": "dxb-forecast-h30", "live": "dxb-live"}
+LIVE_POLL_S = 90 if os.environ.get("ADSBLOL_API_KEY") else 180   # same rate as the live poller
 
 
 def log(msg: str, **kv) -> None:
@@ -59,7 +62,7 @@ def fingerprint(days: list[str]) -> str:
     """What a model was trained from: eligible days + code versions that change features/labels."""
     key = json.dumps({"days": days, "arrivals_version": A.VERSION, "features": F.FEATURES,
                       "forecast_features": FC.FEATURES, "benchmark": T.BENCH, "select": T.SELECT,
-                      "min_valid_share": T.MIN_VALID_SHARE,
+                      "min_valid_share": T.MIN_VALID_SHARE, "livetrack": LT.VERSION, "live_poll_s": LIVE_POLL_S,
                       "params": {k: T.params(k) for k in ("per_flight", "forecast")}})
     return hashlib.sha256(key.encode()).hexdigest()[:16]
 
@@ -78,12 +81,13 @@ def refresh(base: Path = DATA) -> None:
 
 def _sel(kind: str, m: dict) -> dict:
     """Selection-period metrics of a bundle (the gate never looks at the report days)."""
-    return m.get("selection", {}) if kind == "per_flight" else m["horizons"]["30"].get("selection", {})
+    return m.get("selection", {}) if kind != "forecast" else m["horizons"]["30"].get("selection", {})
 
 
 KINDS = {  # kind -> live bundle dir
     "per_flight": "latest",
     "forecast": "forecast",
+    "live": "live",
 }
 
 
@@ -106,7 +110,7 @@ def gate(kind: str, champ: dict | None, cand: dict) -> tuple[bool, str]:
 
 def _register(kind: str, meta: dict, promote: bool) -> None:
     """MLflow Model Registry: every challenger becomes a version; a promoted one gets alias 'champion'."""
-    uri = meta.get("model_uri") if kind == "per_flight" else meta.get("model_uris", {}).get("30")
+    uri = meta.get("model_uri") if kind != "forecast" else meta.get("model_uris", {}).get("30")
     if not uri:
         return
     try:
@@ -125,7 +129,8 @@ def retrain(base: Path = DATA, force: bool = False, note: str = "") -> bool:
     days = eligible_days(base)
     fp = fingerprint(days)
     champs = {k: _meta(MODELS / d) for k, d in KINDS.items()}
-    if not force and all(c and c.get("evaluated_fingerprint") == fp for c in champs.values()):
+    # a missing live champion (never trained, or never good enough) does not force a daily retrain
+    if not force and all(c.get("evaluated_fingerprint") == fp if c else k == "live" for k, c in champs.items()):
         log("retrain skipped: no new eligible data and no code change", eligible_days=len(days), fingerprint=fp)
         return False
     if not benchmark_days(base):
@@ -138,12 +143,18 @@ def retrain(base: Path = DATA, force: bool = False, note: str = "") -> bool:
     log("retrain started", eligible_days=len(days), fingerprint=fp, candidate=str(cand))
     T.main(common + ["--bundle-dir", str(cand / "latest")])
     FC.main(common + ["--bundle-dir", str(cand / "forecast")])
+    try:   # the live model must never block the other two
+        TL.main(common + ["--bundle-dir", str(cand / "live"), "--poll-s", str(LIVE_POLL_S)])
+    except Exception as e:
+        log("live model training failed", error=repr(e)[:300])
     note = note or ("scheduled retrain: new eligible data" if champs["per_flight"] else "first model")
     promoted = []
     for kind, dirname in KINDS.items():
         meta, champ = _meta(cand / dirname), champs[kind]
+        if meta is None:
+            continue
         ok, why = gate(kind, champ, meta)
-        row = (T.history_row if kind == "per_flight" else FC.history_row)(
+        row = {"per_flight": T.history_row, "forecast": FC.history_row, "live": TL.history_row}[kind](
             meta, note, promoted=ok, gate=why, eligible_days=len(days))
         T.append_history(row)
         _register(kind, meta, ok)

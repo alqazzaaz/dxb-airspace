@@ -183,6 +183,15 @@ def coverage_estimate() -> dict | None:
     return None
 
 
+def live_model_test() -> dict | None:
+    """Report-day error of the live model (from its bundle), shown next to live predictions."""
+    f = DATA_DIR / "models" / "live" / "meta.json"
+    if not f.exists():
+        return None
+    t = json.loads(f.read_text())["test"]
+    return {k: round(t[k], 2) for k in ("mae_model", "mae_persistence", "mae_hour_mean")}
+
+
 @app.get("/api/live")
 def api_live() -> dict:
     m = meta()
@@ -191,8 +200,11 @@ def api_live() -> dict:
     hour = datetime.now(DUBAI).hour
     baseline = m["hour_mean_min"].get(str(hour), m["train_mean_min"])
     return {
-        # [{t, dots: [[anon id, lat, lon, track]]}], older first, each >= delay_s old
-        "snapshots": [{"t": t, "dots": d} for t, d in snaps],
+        # [{t, dots: [[anon id, lat, lon, track, predicted min | null]]}], older first, each >= delay_s old
+        "snapshots": [{"t": sn[0], "dots": sn[1]} for sn in snaps],
+        # live model summary of the newest delayed snapshot (None without a live model)
+        "live_model": (snaps[-1][2] if snaps and len(snaps[-1]) > 2 else None),
+        "live_model_test": live_model_test(),
         "delay_s": DELAY_S, "poll_s": poller.poll_s if poller else None,
         "last_error": poller.last_error if poller else "live polling disabled",
         "quality": q,

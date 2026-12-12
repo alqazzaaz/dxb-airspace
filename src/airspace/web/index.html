@@ -133,7 +133,10 @@
         <p id="model-card"></p>
         <p id="day-stats"></p>
         <p>Live mode shows positions delayed by at least <span id="delay">5</span> minutes, without identifiers.
-          It shows the typical value for the hour; live model predictions are not available yet.</p>
+          The live feed gives one position every 90–180 seconds instead of every few seconds, so live mode uses
+          a separate model trained on the archive thinned to that rate. It predicts only aircraft that are likely
+          DXB arrivals, and only when yesterday's data check passed; otherwise it shows the typical value for the hour.
+          Every live prediction is checked the next morning against the real landing time.</p>
       </details>
 
       <footer class="attribution reveal">
