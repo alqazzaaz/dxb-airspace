@@ -756,6 +756,14 @@ function renderAccuracy() {
   setSym(SYMBOL);
   $("hold-toggle").onclick = () => toggleHex($("hold-toggle").getAttribute("aria-pressed") !== "true");
   if (localStorage.getItem("holdingLayer") === "1" || new URLSearchParams(location.search).has("holding")) toggleHex(true);
+  // phones: the panel is a bottom sheet
+  $("sheet-handle").onclick = () => {
+    const open = $("panel").classList.toggle("open");
+    $("sheet-handle").setAttribute("aria-expanded", open);
+    $("sheet-label").textContent = open ? "Close" : "Details";
+    if (!open) $("panel").scrollTop = 0;
+  };
+  if (new URLSearchParams(location.search).get("sheet") === "open") $("sheet-handle").click();
   $("tab-replay").onclick = () => setMode("replay");
   $("tab-live").onclick = () => setMode("live");
 

@@ -240,15 +240,60 @@ button { font: inherit; color: inherit; cursor: pointer; }
 @keyframes flash { from { color: var(--amber); } }
 
 /* ---------------------------------------------------------------- small screens */
+/* Phones: full-screen map, compact timeline bar, panels in a bottom sheet (tap the handle to open/close). */
+.sheet-handle { display: none; }
 @media (max-width: 820px) {
-  body { overflow: auto; grid-template-rows: auto auto auto; }
-  .topbar { flex-wrap: wrap; gap: 10px 16px; }
-  .brand-name { display: none; }
-  .stage { display: flex; flex-direction: column; }
-  #map, #sky { position: relative; height: 58vh; inset: auto; }
-  #sky { position: absolute; top: 0; left: 0; width: 100%; }
-  .timeline { position: relative; inset: auto; margin: 10px; grid-template-columns: 96px 1fr; }
-  .panel { position: relative; inset: auto; width: auto; margin: 0 10px 10px; overflow: visible; }
+  :root { --peek: 104px; --tl: 84px; }
+  body { height: 100dvh; grid-template-columns: minmax(0, 1fr); }
+  .stage, .topbar, .disclaimer { min-width: 0; }
+  .modes { margin-left: 0; flex: none; }
+  .chart-head { min-width: 0; }
+  .chart-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .topbar { gap: 10px; padding: 8px 10px; }
+  .brand-name, .clock-zone, .status { display: none; }
+  .brand-code { font-size: 18px; }
+  #clock-time { font-size: 18px; }
+  .modes button { padding: 6px 10px; font-size: 12px; }
+  .disclaimer { padding: 4px 10px; font-size: 10.5px; line-height: 1.35; }
+
+  .symbology { top: 10px; left: 52px; }
+  .symbology button { padding: 6px 10px; font-size: 11px; }
+  .layer-toggle { top: 50px; left: 52px; font-size: 11px; }
+  .hold-legend { top: 88px; left: 52px; width: min(240px, calc(100vw - 64px)); }
+
+  /* map controls and the OSM attribution stay visible above the timeline + sheet */
+  .leaflet-bottom { bottom: calc(var(--peek) + var(--tl) + 12px); }
+
+  .timeline {
+    left: 8px; right: 8px; bottom: calc(var(--peek) + 6px); height: var(--tl); grid-template-columns: 56px 1fr;
+  }
+  .transport { gap: 6px; }
+  .play { width: 38px; height: 38px; }
+  .play svg { width: 16px; height: 16px; }
+  .speed { flex-direction: column; border: 0; }
+  .speed button { padding: 0 4px; font-size: 10px; }
+  .speed button:not(.active) { display: none; }
+  .chart-wrap { padding: 4px 8px 2px; }
+  .chart-legend { display: none; }
+  .chart-title { font-size: 10px; letter-spacing: .04em; }
+
+  .panel {
+    top: auto; left: 0; right: 0; bottom: 0; width: auto; height: 78%; gap: 8px; padding: 0 8px 8px;
+    background: var(--bg); border-top: 1px solid var(--line-2); z-index: 1000;
+    overflow: hidden; transform: translateY(calc(100% - var(--peek)));
+    transition: transform .3s var(--ease);
+  }
+  .panel.open { transform: none; overflow-y: auto; overscroll-behavior: contain; }
+  .sheet-handle {
+    display: flex; flex-direction: column; align-items: center; gap: 4px; position: sticky; top: 0; z-index: 1;
+    width: 100%; padding: 8px 0 6px; background: var(--bg); border: 0; color: var(--muted);
+    font: 11px var(--head); letter-spacing: .14em; text-transform: uppercase; flex: none;
+  }
+  .sheet-handle i { width: 36px; height: 4px; border-radius: 2px; background: var(--line-2); }
+  .panel .card { padding: 10px 12px; }
+  .panel .status-card .level { font-size: 22px; }
+  .panel:not(.open) .status-card .sub { display: none; }
+  .panel > .reveal { animation: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
