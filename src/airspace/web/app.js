@@ -651,12 +651,11 @@ function drawAcc() {
 
   const first = rows[0];
   const lc = acc.learning_curve;
-  $("acc-text").innerHTML = `Each point is the same model retrained on more days (from ${pts[0].train_range[0]}) and ` +
-    `scored on the same ${lc.benchmark_days} held-out days (${lc.benchmark[0]} to ${lc.benchmark[1]}), so the points are comparable. ` +
-    `${ACC_NAMES[accModel]}: average error ${first.model.toFixed(1)} min with ${first.days} days, ${last.model.toFixed(1)} with ${last.days}. ` +
-    (accModel === "per_flight"
-      ? `It beats the best simple rule already with a week of data; more data still helps.`
-      : `It only pulls clearly ahead of the typical value of the hour after about a month of data.`);
+  const sel = lc.select ?? lc.benchmark, nSel = lc.select_days ?? lc.benchmark_days;
+  $("acc-text").innerHTML = `Each point is the same model trained on the N days right before ${sel[0]} and ` +
+    `scored on the same ${nSel} later days (${sel[0]} to ${sel[1]}), so the points are comparable. ` +
+    `${ACC_NAMES[accModel]}: average error ${first.model.toFixed(1)} min with ${first.days} days, ${last.model.toFixed(1)} with ${last.days}` +
+    ` (best simple rule ${last.base.toFixed(1)}).`;
 }
 
 function renderMonitoring(d) {
@@ -683,7 +682,7 @@ function renderAccuracy() {
     drawAcc();
   });
   drawAcc();
-  // training history: one row per training run, same benchmark
+  // training history: one row per training run, scored on the same held-out report days
   const runs = {};
   for (const h of acc.history) {
     const k = `${h.trained_at}|${h.train_range.join()}`;
@@ -692,7 +691,7 @@ function renderAccuracy() {
   const list = Object.values(runs).sort((a, b) => b.at.localeCompare(a.at));
   if (!list.length) { $("acc-hist").innerHTML = ""; return; }
   const f = h => h ? `${h.mae_model.toFixed(2)} <span class="muted">/ ${h.mae_best_baseline.toFixed(2)}</span>` : "–";
-  $("acc-hist").innerHTML = `<caption>Training runs (error: model / best simple rule, min)</caption>` +
+  $("acc-hist").innerHTML = `<caption>Training runs (error on the held-out report days: model / best simple rule, min)</caption>` +
     `<tr><th>Trained</th><th>Data</th><th>Per-flight</th><th>Forecast</th></tr>` +
     list.map(r => `<tr><td>${r.at.slice(0, 10)}</td><td>${r.days} d</td><td>${f(r.per_flight)}</td><td>${f(r.forecast_30_60)}</td></tr>` +
       ((r.per_flight?.note || r.forecast_30_60?.note) ? `<tr class="note-row"><td colspan="4">${esc(r.per_flight?.note || r.forecast_30_60?.note)}</td></tr>` : "")).join("");

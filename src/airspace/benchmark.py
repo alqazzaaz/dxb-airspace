@@ -1,24 +1,26 @@
-"""Learning curve on the frozen benchmark: how much better do the models get with more data?
+"""Learning curve: how much better do the models get with more training data?
 
-  python -m airspace.benchmark [--sizes 7 14 21 28 35 45]
+  python -m airspace.benchmark [--sizes 7 14 30 60 120 240]
 
-For each training size N, train on the first N full-coverage days before the benchmark (growing
-chronologically, like the project's data did; validation = the last 15% of those N days), then score
-on the frozen benchmark days (train.BENCH). Same code as the production runs (train.fit,
-forecast.prepare/fit_model/evaluate), so the points are comparable with data/models/history.jsonl.
+For each size N, train on the N usable days right BEFORE the selection period (growing backwards in
+time, so every point is scored the same distance into the future), early-stop and score on the
+selection period (train.SELECT). Same code as production (train.fit_select, forecast.fit_select).
+The report days (train.BENCH) are not used here: the curve is a development tool and the report
+period must stay untouched until the final model is scored once.
 Writes data/models/learning_curve.json (served by the API, drawn on the map page).
 """
 
 import argparse
 import json
-from datetime import datetime, UTC
+from datetime import UTC, datetime
 from pathlib import Path
 
 import mlflow
-import numpy as np
 
 from airspace import forecast as FC
-from airspace.train import BENCH, fit, full_coverage_arrivals, split_days
+from airspace.train import SELECT, fit_select, full_coverage_arrivals, split_days
+
+KEYS = ("mae_model", "mae_hour_mean", "mae_persistence", "mae_zero")
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -26,49 +28,36 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--data-dir", default="data")
     ap.add_argument("--arrivals", default="data/derived/arrivals_dxb.parquet")
     ap.add_argument("--min-coverage", type=int, default=550)
-    ap.add_argument("--sizes", type=int, nargs="+", default=[7, 14, 21, 28, 35, 45])
+    ap.add_argument("--sizes", type=int, nargs="+", default=[7, 14, 30, 60, 120, 240])
     ap.add_argument("--out", default="data/models/learning_curve.json")
     args = ap.parse_args(argv)
 
     arr, days = full_coverage_arrivals(args.arrivals, Path(args.data_dir), args.min_coverage)
-    _, _, bench_days = split_days(days)
-    before = [d for d in days if d < BENCH[0]]
-    sizes = sorted({min(n, len(before)) for n in args.sizes})
+    train_days, sel_days, _ = split_days(days)
+    sizes = sorted({min(n, len(train_days)) for n in args.sizes})
 
     points = []
     mlflow.set_experiment("dxb-learning-curve")
     with mlflow.start_run():
-        mlflow.log_params({"benchmark": f"{BENCH[0]}..{BENCH[1]}", "sizes": ",".join(map(str, sizes)),
+        mlflow.log_params({"select": f"{SELECT[0]}..{SELECT[1]}", "sizes": ",".join(map(str, sizes)),
                            "min_coverage": args.min_coverage})
         for n in sizes:
-            sub = before[:n]
-            n_val = max(1, round(n * 0.15))
-            tr_days, va_days = sub[:-n_val], sub[-n_val:]
+            tr_days = train_days[-n:]
+            s = fit_select(arr, tr_days, sel_days)
+            pf = {k: round(s["selection"][k], 3) for k in KEYS} | {"n_train": s["n_train"]}
+            P = FC.prepare(arr, tr_days, sel_days)
+            f = FC.fit_select(P, 30)
+            fc = {k: round(f["selection"][k], 3) for k in KEYS} | {"n_train": int(len(FC.horizon_splits(P, 30)[0]))}
 
-            r = fit(arr, tr_days, va_days, bench_days)
-            t = r["test"]
-            pf = {k: round(t[k], 3) for k in ("mae_model", "mae_hour_mean", "mae_persistence", "mae_zero")}
-            pf["n_train"] = int(len(r["tr"]))
-
-            P = FC.prepare(arr, tr_days, va_days, bench_days)
-            tr, va, te = FC.horizon_splits(P, 30)
-            heavy = float(np.percentile(tr.y, 75))
-            hour_mean = tr.groupby("whour").y.mean()
-            m = FC.fit_model(tr, va)
-            e = FC.evaluate(te, m, hour_mean, float(tr.y.mean()), heavy)
-            fc = {k: round(e[k], 3) for k in ("mae_model", "mae_hour_mean", "mae_persistence", "mae_zero")}
-            fc["n_train"] = int(len(tr))
-
-            pt = {"train_days": len(tr_days), "val_days": len(va_days), "train_range": [tr_days[0], tr_days[-1]],
-                  "per_flight": pf, "forecast_30": fc}
-            points.append(pt)
+            points.append({"train_days": n, "train_range": [tr_days[0], tr_days[-1]],
+                           "per_flight": pf, "forecast_30": fc})
             mlflow.log_metrics({"pf_mae_model": pf["mae_model"], "fc30_mae_model": fc["mae_model"]}, step=n)
-            print(f"{n:3d} days (train {len(tr_days)}): per-flight MAE {pf['mae_model']:.2f} "
+            print(f"{n:3d} days ({tr_days[0]}..{tr_days[-1]}): per-flight MAE {pf['mae_model']:.2f} "
                   f"(hour-mean {pf['mae_hour_mean']:.2f}, persistence {pf['mae_persistence']:.2f}) | "
                   f"forecast 30 min {fc['mae_model']:.2f} (hour-mean {fc['mae_hour_mean']:.2f})")
 
-    out = {"generated_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%MZ"), "benchmark": list(BENCH),
-           "benchmark_days": len(bench_days), "points": points}
+    out = {"generated_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%MZ"), "select": list(SELECT),
+           "select_days": len(sel_days), "points": points}
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
     Path(args.out).write_text(json.dumps(out, indent=1))
     print("wrote", args.out)

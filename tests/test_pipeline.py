@@ -2,35 +2,45 @@ import numpy as np
 import pandas as pd
 
 from airspace import pipeline as P
-from airspace.train import BENCH, feature_profile, psi
+from airspace.train import SELECT, feature_profile, psi
 
 
-def pf(mae, hour=5.0, pers=5.0, bench=BENCH):
-    return {"benchmark": list(bench), "test": {"mae_model": mae, "mae_hour_mean": hour, "mae_persistence": pers}}
+def scores(mae, hour, pers):
+    return {"mae_model": mae, "mae_hour_mean": hour, "mae_persistence": pers}
 
 
-def test_gate_per_flight_promotes_only_when_not_worse():
+def pf(mae, hour=5.0, pers=5.0, select=SELECT, test=None):
+    return {"select_range": list(select), "selection": scores(mae, hour, pers),
+            "test": scores(test if test is not None else mae, hour, pers)}
+
+
+def fcm(mae, hour=4.0, pers=5.0, select=SELECT):
+    return {"select_range": list(select), "horizons": {"30": {"selection": scores(mae, hour, pers),
+                                                              "test": scores(mae, hour, pers)}}}
+
+
+def test_gate_promotes_only_when_not_worse_on_selection():
     assert P.gate("per_flight", pf(3.0), pf(2.9))[0]
     assert P.gate("per_flight", pf(3.0), pf(3.0))[0]                   # equal is fine
     assert not P.gate("per_flight", pf(3.0), pf(3.01))[0]
+    assert not P.gate("forecast", fcm(3.3), fcm(3.3 * 1.01))[0]      # strict: no tolerance any more
 
 
-def fcm(mae, hour=4.0, pers=5.0, bench=BENCH):
-    return {"benchmark": list(bench), "horizons": {"30": {"test": {"mae_model": mae, "mae_hour_mean": hour,
-                                                                    "mae_persistence": pers}}}}
+def test_gate_ignores_report_days():
+    # a challenger that is better on selection but worse on the report days is still promoted:
+    # the report period must never influence a decision
+    assert P.gate("per_flight", pf(3.0, test=2.0), pf(2.9, test=4.0))[0]
 
 
-def test_gate_forecast_tolerance_and_independence():
-    assert P.gate("forecast", fcm(3.3), fcm(3.3 * 1.01))[0]          # within tolerance
-    assert not P.gate("forecast", fcm(3.3), fcm(3.3 * 1.05))[0]      # clearly worse
-    # independent: a worse forecast says nothing about the per-flight decision
+def test_gate_is_independent_per_model():
     assert P.gate("per_flight", pf(2.9), pf(2.7))[0] and not P.gate("forecast", fcm(3.29), fcm(3.39))[0]
 
 
 def test_gate_requires_beating_the_baseline_and_handles_missing_champion():
     assert not P.gate("per_flight", None, pf(5.5, hour=5.0, pers=6.0))[0]
     assert P.gate("per_flight", None, pf(2.9))[0]
-    assert P.gate("per_flight", pf(2.0, bench=("2025-01-01", "2025-01-10")), pf(2.9))[0]
+    assert P.gate("per_flight", pf(2.0, select=("2025-01-01", "2025-01-10")), pf(2.9))[0]
+    assert P.gate("per_flight", {"test": scores(2.0, 5, 5)}, pf(2.9))[0]   # old champion without selection scores
 
 
 def test_fingerprint_changes_with_data():

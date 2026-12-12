@@ -9,10 +9,10 @@ Retraining trigger: the set of ELIGIBLE days changed (full-coverage days before 
 or the feature/label code version changed. Retraining on a calendar alone would just refit the same
 data: live days rarely reach full coverage, so most days add nothing to train on.
 
-Promotion gate (champion / challenger), per model, scored on the same frozen benchmark (train.BENCH):
-  per-flight: promote if challenger MAE <= champion MAE
-  forecast:   promote if challenger MAE (30 min) <= champion MAE * (1 + FORECAST_TOLERANCE)
-  both: the challenger must also beat the best simple baseline.
+Promotion gate (champion / challenger), per model, strict, on the SELECTION period (train.SELECT) only:
+  promote if challenger selection MAE <= champion selection MAE (forecast: the 30-min horizon), and the
+  challenger beats the best simple baseline there. The report days (train.BENCH) never decide anything;
+  they are scored for the record only, so the reported number stays an honest held-out estimate.
 The two models are gated independently (first server run, 2026-12-12: a clearly better per-flight model
 was blocked by a slightly worse forecast when they were gated together).
 Every challenger is recorded in data/models/history.jsonl with promoted true/false, and registered in
@@ -38,7 +38,6 @@ from airspace import train as T
 DATA = Path(os.environ.get("DATA_DIR", "data"))
 MODELS = DATA / "models"
 MIN_COVERAGE = 550              # DXB landings/day counted as full coverage (see CLAUDE.md coverage scans)
-FORECAST_TOLERANCE = 0.02
 REGISTRY = {"per_flight": "dxb-per-flight", "forecast": "dxb-forecast-h30"}
 
 
@@ -59,7 +58,9 @@ def benchmark_days(base: Path = DATA) -> list[str]:
 def fingerprint(days: list[str]) -> str:
     """What a model was trained from: eligible days + code versions that change features/labels."""
     key = json.dumps({"days": days, "arrivals_version": A.VERSION, "features": F.FEATURES,
-                      "forecast_features": FC.FEATURES, "benchmark": T.BENCH})
+                      "forecast_features": FC.FEATURES, "benchmark": T.BENCH, "select": T.SELECT,
+                      "min_valid_share": T.MIN_VALID_SHARE,
+                      "params": {k: T.params(k) for k in ("per_flight", "forecast")}})
     return hashlib.sha256(key.encode()).hexdigest()[:16]
 
 
@@ -75,26 +76,32 @@ def refresh(base: Path = DATA) -> None:
         log("consolidated", **A.consolidate(base, hex_days), rebuilt=len(rebuilt))
 
 
-KINDS = {  # kind -> (live bundle dir, MAE on the benchmark, tolerance vs champion, best simple baseline)
-    "per_flight": ("latest", lambda m: m["test"]["mae_model"], 0.0,
-                   lambda m: min(m["test"]["mae_hour_mean"], m["test"]["mae_persistence"])),
-    "forecast": ("forecast", lambda m: m["horizons"]["30"]["test"]["mae_model"], FORECAST_TOLERANCE,
-                 lambda m: min(m["horizons"]["30"]["test"]["mae_hour_mean"], m["horizons"]["30"]["test"]["mae_persistence"])),
+def _sel(kind: str, m: dict) -> dict:
+    """Selection-period metrics of a bundle (the gate never looks at the report days)."""
+    return m.get("selection", {}) if kind == "per_flight" else m["horizons"]["30"].get("selection", {})
+
+
+KINDS = {  # kind -> live bundle dir
+    "per_flight": "latest",
+    "forecast": "forecast",
 }
 
 
 def gate(kind: str, champ: dict | None, cand: dict) -> tuple[bool, str]:
-    """Each model is gated on its own: one model getting worse must not block the other one."""
-    _, mae, tol, baseline = KINDS[kind]
-    if mae(cand) >= baseline(cand):
-        return False, f"does not beat the best simple baseline ({mae(cand):.3f} vs {baseline(cand):.3f})"
+    """Each model is gated on its own (one model getting worse must not block the other), strictly,
+    on the SELECTION period only. The report days never decide anything."""
+    c = _sel(kind, cand)
+    base = min(c["mae_hour_mean"], c["mae_persistence"])
+    if c["mae_model"] >= base:
+        return False, f"does not beat the best simple baseline on selection ({c['mae_model']:.3f} vs {base:.3f})"
     if champ is None:
         return True, "no champion yet"
-    if champ.get("benchmark") != list(T.BENCH):
-        return True, "champion was scored on a different benchmark; replacing it"
-    if mae(cand) > mae(champ) * (1 + tol):
-        return False, f"MAE {mae(cand):.3f} worse than champion {mae(champ):.3f}" + (f" (+{tol:.0%} allowed)" if tol else "")
-    return True, f"MAE {mae(cand):.3f} vs champion {mae(champ):.3f}"
+    if champ.get("select_range") != list(T.SELECT) or not _sel(kind, champ):
+        return True, "champion was scored on a different selection period; replacing it"
+    old = _sel(kind, champ)["mae_model"]
+    if c["mae_model"] > old:
+        return False, f"selection MAE {c['mae_model']:.3f} worse than champion {old:.3f}"
+    return True, f"selection MAE {c['mae_model']:.3f} vs champion {old:.3f}"
 
 
 def _register(kind: str, meta: dict, promote: bool) -> None:
@@ -117,7 +124,7 @@ def retrain(base: Path = DATA, force: bool = False, note: str = "") -> bool:
     Returns True if anything was promoted."""
     days = eligible_days(base)
     fp = fingerprint(days)
-    champs = {k: _meta(MODELS / d) for k, (d, *_) in KINDS.items()}
+    champs = {k: _meta(MODELS / d) for k, d in KINDS.items()}
     if not force and all(c and c.get("evaluated_fingerprint") == fp for c in champs.values()):
         log("retrain skipped: no new eligible data and no code change", eligible_days=len(days), fingerprint=fp)
         return False
@@ -133,7 +140,7 @@ def retrain(base: Path = DATA, force: bool = False, note: str = "") -> bool:
     FC.main(common + ["--bundle-dir", str(cand / "forecast")])
     note = note or ("scheduled retrain: new eligible data" if champs["per_flight"] else "first model")
     promoted = []
-    for kind, (dirname, *_) in KINDS.items():
+    for kind, dirname in KINDS.items():
         meta, champ = _meta(cand / dirname), champs[kind]
         ok, why = gate(kind, champ, meta)
         row = (T.history_row if kind == "per_flight" else FC.history_row)(
@@ -162,7 +169,7 @@ def retrain(base: Path = DATA, force: bool = False, note: str = "") -> bool:
 
 
 def post_promotion(base: Path = DATA) -> None:
-    """After a new champion: learning curve on the benchmark + replay files with the new models."""
+    """After a new champion: learning curve (selection period) + replay files with the new models."""
     from airspace import benchmark, replay
     from airspace import bundle as B
     n = len(eligible_days(base))

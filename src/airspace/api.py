@@ -85,8 +85,8 @@ def api_meta() -> dict:
 
 @app.get("/api/accuracy")
 def api_accuracy() -> dict:
-    """Learning curve (benchmark.py) + training history (train.py/forecast.py), both scored on the
-    same frozen benchmark days, so the numbers are comparable."""
+    """Learning curve (benchmark.py, scored on the selection period) + training history
+    (train.py/forecast.py, scored on the held-out report days)."""
     models = DATA_DIR / "models"
     lc = models / "learning_curve.json"
     hist = models / "history.jsonl"

@@ -9,7 +9,8 @@ traffic now, recent additional times of flights that have already landed, their 
 direction, time of day, coverage. No schedules (we have none), so it cannot see a bank coming
 that has not started yet; the time-of-day features carry the typical daily pattern.
 
-Same discipline as train.py: chronological split by day, reference times from TRAIN only,
+Same evaluation rules as train.py (train / selection / report days, refit on train + selection,
+references only from the days a model is fitted on);
 targets whose window crosses into another split are dropped. Also evaluated as a warning system:
 "Heavy or worse" (window mean >= P75 of training windows) as an event, precision/recall vs baselines.
 """
@@ -24,7 +25,9 @@ import pandas as pd
 import xgboost as xgb
 
 from airspace import features as F
-from airspace.train import BENCH, append_history, full_coverage_arrivals, mae, min_coverage_for_model, split_days
+from airspace.train import (
+    BENCH, SELECT, append_history, full_coverage_arrivals, mae, min_coverage_for_model, params, split_days,
+)
 
 DUBAI_TZ = "Asia/Dubai"
 HORIZONS = (30, 60)        # minutes from issue time to the start of the target window
@@ -129,14 +132,14 @@ def warn_scores(y, p, thr):
     return {"precision": float(prec), "recall": float(rec), "events": int(ev.sum()), "alarms": int(al.sum())}
 
 
-def prepare(arr: pd.DataFrame, train_days, val_days, test_days) -> dict:
-    """References/typical from TRAIN only; features at every issue time of the given days."""
-    split_of = {**{d: "train" for d in train_days}, **{d: "val" for d in val_days}, **{d: "test" for d in test_days}}
-    tr_arr = arr[arr.day.isin(train_days)]
+def prepare(arr: pd.DataFrame, fit_days, score_days) -> dict:
+    """References/typical from fit_days only; features at every issue time of fit_days + score_days."""
+    split_of = {**{d: "fit" for d in fit_days}, **{d: "score" for d in score_days}}
+    tr_arr = arr[arr.day.isin(fit_days)]
     ref = F.reference_times(tr_arr)
     typical = (pd.to_datetime(tr_arr.landing_t, unit="s", utc=True).dt.tz_convert(DUBAI_TZ).dt.hour
-               .value_counts().sort_index() / len(train_days))
-    days = list(train_days) + list(val_days) + list(test_days)
+               .value_counts().sort_index() / len(fit_days))
+    days = list(fit_days) + list(score_days)
     st = State(arr[arr.day.isin(days)], ref)
     T = np.array([pd.Timestamp(d, tz="UTC").timestamp() + k * STEP_S for d in days for k in range(86400 // STEP_S)])
     X = st.features(T, typical)
@@ -145,21 +148,36 @@ def prepare(arr: pd.DataFrame, train_days, val_days, test_days) -> dict:
 
 
 def horizon_splits(P: dict, H: int):
-    """train/val/test rows with target y for horizon H; windows crossing into another split dropped."""
+    """fit/score rows with target y for horizon H; windows crossing into the other split dropped."""
     T, X, split_of = P["T"], P["X"], P["split_of"]
     y, _ = P["st"].target(T, H)
     end_day = pd.to_datetime(T + H * 60 + WINDOW_S, unit="s", utc=True).strftime("%Y-%m-%d")
     ok = np.isfinite(y) & (X.split.to_numpy() == pd.Series(end_day).map(split_of).to_numpy())
     D = X[ok].assign(y=y[ok], whour=window_hour(T[ok], H))
-    return tuple(D[D.split == s] for s in ("train", "val", "test"))
+    return tuple(D[D.split == s] for s in ("fit", "score"))
 
 
-def fit_model(tr: pd.DataFrame, va: pd.DataFrame) -> xgb.XGBRegressor:
-    model = xgb.XGBRegressor(n_estimators=2000, learning_rate=0.03, max_depth=4, subsample=0.8,
-                             colsample_bytree=0.8, min_child_weight=20, objective="reg:absoluteerror",
-                             early_stopping_rounds=100, random_state=0)
-    model.fit(tr[FEATURES], tr.y, eval_set=[(va[FEATURES], va.y)], verbose=False)
+def fit_model(tr: pd.DataFrame, va: pd.DataFrame | None = None, n_trees: int | None = None,
+              p: dict | None = None) -> xgb.XGBRegressor:
+    """With va: early stopping on it (selection). Without: fixed n_trees (final refit)."""
+    p = p or params("forecast")
+    if va is not None:
+        model = xgb.XGBRegressor(n_estimators=3000, objective="reg:absoluteerror", early_stopping_rounds=100,
+                                 random_state=0, **p)
+        model.fit(tr[FEATURES], tr.y, eval_set=[(va[FEATURES], va.y)], verbose=False)
+    else:
+        model = xgb.XGBRegressor(n_estimators=n_trees, objective="reg:absoluteerror", random_state=0, **p)
+        model.fit(tr[FEATURES], tr.y, verbose=False)
     return model
+
+
+def fit_select(P_sel: dict, H: int, p: dict | None = None) -> dict:
+    """Selection model for horizon H: train on TRAIN, early stopping + score on SELECT."""
+    tr, se = horizon_splits(P_sel, H)
+    heavy = float(np.percentile(tr.y, 75))
+    model = fit_model(tr, se, p=p)
+    res = evaluate(se, model, tr.groupby("whour").y.mean(), float(tr.y.mean()), heavy)
+    return {"model": model, "best_iteration": int(model.best_iteration), "selection": res}
 
 
 def evaluate(S: pd.DataFrame, model, hour_mean: pd.Series, train_mean: float, heavy: float) -> dict:
@@ -173,11 +191,12 @@ def evaluate(S: pd.DataFrame, model, hour_mean: pd.Series, train_mean: float, he
 
 
 def history_row(meta: dict, note: str = "", **extra) -> dict:
-    """One model-history line from a forecast bundle meta (H=30 scored on the frozen benchmark)."""
+    """One model-history line from a forecast bundle meta (H=30: selection + report scores)."""
     h = meta["horizons"]["30"]
-    t = h["test"]
+    t, s = h["test"], h.get("selection")
     return {"model": "forecast_30_60", "run_id": meta["run_id"], "note": note, "train_range": meta["train_range"],
-            "train_days": meta.get("train_days"), "n_train": h["n_train"], "mae_model": round(t["mae_model"], 3),
+            "train_days": meta.get("train_days"), "n_train": h["n_train"],
+            "mae_select": round(s["mae_model"], 3) if s else None, "mae_model": round(t["mae_model"], 3),
             "mae_best_baseline": round(min(t["mae_persistence"], t["mae_hour_mean"]), 3),
             "mae_hour_mean": round(t["mae_hour_mean"], 3), "mae_persistence": round(t["mae_persistence"], 3),
             "warn_precision": round(t["warn_heavy"]["model"]["precision"], 3),
@@ -189,7 +208,6 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--data-dir", default="data")
     ap.add_argument("--arrivals", default="data/derived/arrivals_dxb.parquet")
     ap.add_argument("--min-coverage", type=int, default=550)
-    ap.add_argument("--val-frac", type=float, default=0.15)
     ap.add_argument("--seeds", type=int, default=3)
     ap.add_argument("--bundle-dir", default="data/models/forecast")
     ap.add_argument("--note", default="", help="what changed in this run (shown in the model history)")
@@ -197,35 +215,39 @@ def main(argv: list[str] | None = None) -> None:
     args = ap.parse_args(argv)
 
     arr, days = full_coverage_arrivals(args.arrivals, Path(args.data_dir), args.min_coverage)
-    train_days, val_days, test_days = split_days(days, args.val_frac)   # test = frozen benchmark
-    P = prepare(arr, train_days, val_days, test_days)
+    train_days, sel_days, test_days = split_days(days)
+    fit_days = train_days + sel_days
+    p = params("forecast")
+    P_sel = prepare(arr, train_days, sel_days)     # selection: references from TRAIN, scored on SELECT
+    P = prepare(arr, fit_days, test_days)          # final: references from TRAIN + SELECT, scored on REPORT
     ref, typical = P["ref"], P["typical"]
 
     mlflow.set_experiment("dxb-congestion-forecast")
     out = {"horizons": {}}
     with mlflow.start_run():
         mlflow.log_params({"min_coverage": args.min_coverage, "train_range": f"{train_days[0]}..{train_days[-1]}",
-                           "test_range": f"{test_days[0]}..{test_days[-1]}", "benchmark": f"{BENCH[0]}..{BENCH[1]}",
+                           "select": f"{SELECT[0]}..{SELECT[1]}", "report": f"{BENCH[0]}..{BENCH[1]}",
                            "step_s": STEP_S, "window_s": WINDOW_S, "min_flights": MIN_FLIGHTS,
-                           "features": ",".join(FEATURES)})
+                           "features": ",".join(FEATURES), **p})
         thresholds = None
         model_uris = {}
         for H in HORIZONS:
-            tr, va, te = horizon_splits(P, H)
-            if thresholds is None:   # alert levels from the distribution of TRAINING windows
+            s = fit_select(P_sel, H, p)
+            tr, te = horizon_splits(P, H)
+            if thresholds is None:   # alert levels from the distribution of the final model's training windows
                 thresholds = {k: float(np.percentile(tr.y, q)) for k, q in (("p50", 50), ("p75", 75), ("p90", 90))}
             hour_mean = tr.groupby("whour").y.mean()
             train_mean = float(tr.y.mean())
-            model = fit_model(tr, va)
+            model = fit_model(tr, n_trees=s["best_iteration"] + 1, p=p)
             ev = lambda S: evaluate(S, model, hour_mean, train_mean, thresholds["p75"])
-            res = {"val": ev(va), "test": ev(te)}
-            # coverage degradation on the test days (features AND targets from the visible flights only)
+            res = {"selection": s["selection"], "test": ev(te)}
+            # coverage degradation on the report days (features AND targets from the visible flights only)
             degr = {}
-            others, test_arr = arr[arr.day.isin(train_days + val_days)], arr[arr.day.isin(test_days)]
-            for p in (1.0, 0.75, 0.5, 0.25):
+            others, test_arr = arr[arr.day.isin(fit_days)], arr[arr.day.isin(test_days)]
+            for q in (1.0, 0.75, 0.5, 0.25):
                 ms = []
-                for seed in range(args.seeds if p < 1 else 1):
-                    keep = np.random.default_rng(seed).random(len(test_arr)) < p
+                for seed in range(args.seeds if q < 1 else 1):
+                    keep = np.random.default_rng(seed).random(len(test_arr)) < q
                     sd = State(pd.concat([others, test_arr[keep]]), ref)
                     Td = te.t.to_numpy()
                     Xd = sd.features(Td, typical)
@@ -233,14 +255,14 @@ def main(argv: list[str] | None = None) -> None:
                     okd = np.isfinite(yd)
                     Sd = Xd[okd].assign(y=yd[okd], whour=window_hour(Td[okd], H))
                     ms.append({k: v for k, v in ev(Sd).items() if k != "warn_heavy"})
-                degr[str(p)] = {k: float(np.mean([m[k] for m in ms])) for k in ms[0]}
+                degr[str(q)] = {k: float(np.mean([m[k] for m in ms])) for k in ms[0]}
 
             for split, m in res.items():
                 mlflow.log_metrics({f"h{H}_{split}_{k}": v for k, v in m.items() if not isinstance(v, dict)})
                 for k, w in m["warn_heavy"].items():
-                    mlflow.log_metrics({f"h{H}_{split}_warn_{k}_{s}": v for s, v in w.items()})
-            for p, m in degr.items():
-                mlflow.log_metrics({f"h{H}_cov{int(float(p) * 100)}_{k}": v for k, v in m.items()})
+                    mlflow.log_metrics({f"h{H}_{split}_warn_{k}_{st}": v for st, v in w.items()})
+            for q, m in degr.items():
+                mlflow.log_metrics({f"h{H}_cov{int(float(q) * 100)}_{k}": v for k, v in m.items()})
             imp = pd.Series(model.feature_importances_, index=FEATURES).sort_values(ascending=False)
             mlflow.log_dict(imp.round(4).to_dict(), f"feature_importance_h{H}.json")
 
@@ -249,32 +271,34 @@ def main(argv: list[str] | None = None) -> None:
             model.save_model(bundle / f"model_h{H}.json")
             model_uris[str(H)] = mlflow.xgboost.log_model(model, name=f"model_h{H}",
                                                           input_example=te[FEATURES].head(5)).model_uri
-            out["horizons"][str(H)] = {"test": res["test"], "val": res["val"], "degradation": degr,
+            out["horizons"][str(H)] = {"test": res["test"], "selection": res["selection"], "degradation": degr,
                                       "hour_mean_min": {int(k): float(v) for k, v in hour_mean.items()},
                                       "train_mean_min": train_mean, "n_train": int(len(tr)),
-                                      "best_iteration": int(model.best_iteration),
+                                      "best_iteration": s["best_iteration"],
                                       "importance": imp.round(3).head(8).to_dict(),
                                       "min_coverage_for_model": min_coverage_for_model(degr)}
 
         run_id = mlflow.active_run().info.run_id
-        out.update({"run_id": run_id, "model_uris": model_uris, "features": FEATURES,
+        out.update({"run_id": run_id, "model_uris": model_uris, "features": FEATURES, "params": p,
                     "levels": LEVELS, "thresholds_min": thresholds,
                     "window_s": WINDOW_S, "references_s": {k: float(v) for k, v in ref.items()},
                     "typical_hourly": {int(k): float(v) for k, v in typical.items()},
-                    "train_range": [train_days[0], train_days[-1]], "test_range": [test_days[0], test_days[-1]],
-                    "benchmark": list(BENCH), "train_days": len(train_days)})
+                    "train_range": [fit_days[0], fit_days[-1]], "select_range": list(SELECT),
+                    "test_range": [test_days[0], test_days[-1]], "benchmark": list(BENCH),
+                    "train_days": len(fit_days)})
         (Path(args.bundle_dir) / "meta.json").write_text(json.dumps(out, indent=1))
         mlflow.log_artifacts(args.bundle_dir, "bundle")
 
     if not args.no_history:
         append_history(history_row(out, args.note))
 
-    print(f"days: train {len(train_days)} ({train_days[0]}..{train_days[-1]}), val {len(val_days)}, "
-          f"test/benchmark {len(test_days)} ({test_days[0]}..{test_days[-1]})")
+    print(f"days: train {len(train_days)} ({train_days[0]}..{train_days[-1]}), selection {len(sel_days)}, "
+          f"report {len(test_days)} ({test_days[0]}..{test_days[-1]})")
     print("alert thresholds (min, P50/P75/P90 of training 30-min windows):", {k: round(v, 1) for k, v in thresholds.items()})
     for H, h in out["horizons"].items():
         t = h["test"]
-        print(f"\nH={H}: window starts {H} min ahead (n test {t['n']}, train {h['n_train']})")
+        print(f"\nH={H}: selection MAE {h['selection']['mae_model']:.2f}")
+        print(f"H={H}: window starts {H} min ahead (n test {t['n']}, train {h['n_train']})")
         print(f"  test MAE  zero {t['mae_zero']:.2f}  hour-mean {t['mae_hour_mean']:.2f}  "
               f"persistence {t['mae_persistence']:.2f}  MODEL {t['mae_model']:.2f}")
         for k, w in t["warn_heavy"].items():
