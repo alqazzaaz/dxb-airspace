@@ -504,20 +504,21 @@ async function refreshLive() {
 
   const lm = d.live_model, useModel = !!(lm && d.model_usable);
   if (!useModel) for (const m of live.snaps.values()) for (const dot of m.values()) dot[4] = null;
+  const period = d.baseline_period ? ` (${d.baseline_period} average)` : "";
   $("trend").textContent = "";
   if (useModel && lm.now_pred != null) {
     $("status-label").textContent = "Arrival congestion status · live";
     setLevel("level-text", "level-swatch", lm.now_pred);
     $("status-lead").textContent = `Arrivals that entered the Dubai area in the last 30 min are expected to need about ` +
       `${mins(lm.now_pred)} longer than a straight-in approach.`;
-    $("status-sub").textContent = `Live model estimate. Typical for ${String(d.hour).padStart(2, "0")}:00: about ${mins(d.baseline_min)}. ` +
-      `${lm.n_in_ring} predicted arrival${lm.n_in_ring === 1 ? "" : "s"} inside the 40 NM ring.`;
+    $("status-sub").textContent = `Live model estimate. Typical for ${String(d.hour).padStart(2, "0")}:00: about ${mins(d.baseline_min)}${period}. ` +
+      `${lm.n_visible} arrival${lm.n_visible === 1 ? "" : "s"} with a prediction on the map now.`;
   } else {
     $("status-label").textContent = "Typical extra time at this hour";
     setLevel("level-text", "level-swatch", d.baseline_min);
     $("status-lead").textContent = `At ${String(d.hour).padStart(2, "0")}:00 Dubai time, arrivals typically need about ` +
       `${mins(d.baseline_min)} longer than a straight-in approach.`;
-    $("status-sub").textContent = useModel ? "No arrivals entered the area in the last 30 minutes, so this is the typical value for the hour."
+    $("status-sub").textContent = useModel ? `No arrivals entered the area in the last 30 minutes, so this is the typical value for the hour${period}.`
       : "This is the typical value from the training period, not a live prediction.";
   }
   setLevel("fc-text", "fc-swatch", null);

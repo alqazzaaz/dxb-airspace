@@ -136,7 +136,10 @@ class LivePoller:
             track = ac.get("track")
             dots.append([aid, round(ac["lat"], 3), round(ac["lon"], 3),
                          None if track is None else int(round(track)), preds.get(hx)])
-        self.snapshots.append((now, dots, self.summary, self._traffic(now, seen)))
+        # the engine keeps an aircraft "in the ring" for a while after it drops out of the feed;
+        # the page counts only predicted aircraft it can actually draw
+        summary = self.summary and {**self.summary, "n_visible": sum(d[4] is not None for d in dots)}
+        self.snapshots.append((now, dots, summary, self._traffic(now, seen)))
         self.last_error = None
 
     def delayed(self, now: float | None = None) -> list[tuple]:

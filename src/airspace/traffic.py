@@ -6,7 +6,8 @@ the last KEEP_DAYS days that passed the daily data check. Below LOW_RATIO of it,
 
 It is only a note, predictions stay visible: on Jul - Dec 2026 archive days simulated at the live poll rate,
 the model was still clearly better than the simple rules below half of the usual number (663 arrivals on
-95 days; error 0.8 - 1.2 min lower, 95 % interval). Limit of that test: only completely tracked arrivals
+95 days; error 0.8 - 1.2 min lower, 95 % interval; tested with a 30-min average). Limit of that test: only
+completely tracked arrivals
 have a known result. A low count can also simply mean fewer flights; the check cannot tell the two apart.
 
 The usual numbers are built from the archive by the daily pipeline (`refresh`) and written to
@@ -26,7 +27,7 @@ from airspace.coverage import day_quality
 
 KEEP_DAYS = 28
 MIN_DAYS = 7          # fewer good days than this: no usual value, so no check
-WINDOW_S = 1800
+WINDOW_S = 600        # short, so the note appears soon after a sudden drop
 LOW_RATIO = 0.5
 COUNT_POLL_S = 180
 _REF = L.airport_reference()["DXB"]

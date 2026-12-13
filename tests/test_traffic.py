@@ -9,8 +9,8 @@ NOW = 1_780_000_000 // 86400 * 86400 + 6 * 3600 + 1500      # 06:25 UTC
 USUAL = [10.0] * 6 + [20.0] + [10.0] * 17
 
 
-def test_low_is_judged_on_the_last_30_min_against_this_hour():
-    old = [(NOW - 5000, 40)]                                 # outside the window: ignored
+def test_low_is_judged_on_the_last_10_min_against_this_hour():
+    old = [(NOW - 900, 40)]                                 # outside the window: ignored
     low = T.check(old + [(NOW - 180, 4), (NOW, 6)], USUAL, NOW)
     assert low == {"seen": 5.0, "usual": 20.0, "ratio": 0.25, "low": True}
     assert not T.check([(NOW, 10)], USUAL, NOW)["low"]       # exactly half is not "far fewer"

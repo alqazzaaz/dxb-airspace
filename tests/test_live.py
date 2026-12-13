@@ -47,6 +47,7 @@ def test_dots_are_anonymous_and_carry_predictions():
     aid, lat, lon, track, pred = dots[0]
     assert isinstance(aid, int) and pred == 7.5 and (lat, lon) == (25.5, 55.9)
     assert "abc123" not in str(dots) and summary["now_pred"] == 7.5
+    assert summary["n_visible"] == 1
     assert set(p.predictor.seen.hex) == {"abc123", "def456"}   # ground points go to the engine, not the map
 
 

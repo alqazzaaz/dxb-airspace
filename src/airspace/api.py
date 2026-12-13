@@ -183,6 +183,14 @@ def coverage_estimate() -> dict | None:
     return None
 
 
+def baseline_period(m: dict) -> str | None:
+    """Months the typical hourly values come from, e.g. "Jul–Dec 2025"."""
+    if not m.get("train_range"):
+        return None
+    a, b = (datetime.fromisoformat(d) for d in m["train_range"])
+    return f"{a:%b}–{b:%b %Y}" if a.year == b.year else f"{a:%b %Y}–{b:%b %Y}"
+
+
 def live_model_test() -> dict | None:
     """Report-day error of the live model (from its bundle), shown next to live predictions."""
     f = DATA_DIR / "models" / "live" / "meta.json"
@@ -211,7 +219,7 @@ def api_live() -> dict:
         "last_error": poller.last_error if poller else "live polling disabled",
         "quality": q,
         "model_usable": bool(q and q["enough"]),
-        "baseline_min": round(baseline, 1), "hour": hour,
+        "baseline_min": round(baseline, 1), "baseline_period": baseline_period(m), "hour": hour,
     }
 
 
