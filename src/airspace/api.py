@@ -203,8 +203,10 @@ def api_live() -> dict:
         # [{t, dots: [[anon id, lat, lon, track, predicted min | null]]}], older first, each >= delay_s old
         "snapshots": [{"t": sn[0], "dots": sn[1]} for sn in snaps],
         # live model summary of the newest delayed snapshot (None without a live model)
-        "live_model": (snaps[-1][2] if snaps and len(snaps[-1]) > 2 else None),
+        "live_model": (snaps[-1][2] if snaps else None),
         "live_model_test": live_model_test(),
+        # aircraft visible now vs usual for this hour; "low" -> the page shows a note
+        "traffic": (snaps[-1][3] if snaps else None),
         "delay_s": DELAY_S, "poll_s": poller.poll_s if poller else None,
         "last_error": poller.last_error if poller else "live polling disabled",
         "quality": q,

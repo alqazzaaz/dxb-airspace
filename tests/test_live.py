@@ -42,7 +42,7 @@ def test_dots_are_anonymous_and_carry_predictions():
     p = LivePoller(session=FakeSession(AC))
     p.predictor = FakePredictor()
     p.poll_once()
-    t, dots, summary = p.snapshots[-1]
+    t, dots, summary, _ = p.snapshots[-1]
     assert len(dots) == 1                                   # airborne airline aircraft only
     aid, lat, lon, track, pred = dots[0]
     assert isinstance(aid, int) and pred == 7.5 and (lat, lon) == (25.5, 55.9)

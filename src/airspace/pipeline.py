@@ -35,6 +35,7 @@ from airspace import arrivals as A
 from airspace import features as F
 from airspace import forecast as FC
 from airspace import livetrack as LT
+from airspace import traffic as TR
 from airspace import train as T
 from airspace import train_live as TL
 
@@ -78,6 +79,11 @@ def refresh(base: Path = DATA) -> None:
     hex_days = eligible_days(base)
     if rebuilt or not (base / "derived" / "arrivals_dxb.parquet").exists():
         log("consolidated", **A.consolidate(base, hex_days), rebuilt=len(rebuilt))
+    try:   # usual number of visible aircraft per hour, for the live map's note; never blocks the pipeline
+        n = len(TR.refresh(base, datetime.now(UTC).date())["days"])
+        log("usual traffic updated", days=n)
+    except Exception as e:
+        log("usual traffic failed", error=repr(e)[:300])
 
 
 def _sel(kind: str, m: dict) -> dict:

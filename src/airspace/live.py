@@ -20,6 +20,7 @@ from pathlib import Path
 import pandas as pd
 import requests
 
+from airspace import traffic
 from airspace.airlines import AirlineFilter
 
 log = logging.getLogger("live")
@@ -29,7 +30,8 @@ DXB = (25.2528, 55.3644)
 RADIUS_NM = 70           # a bit beyond the 40 NM ring
 DELAY_S = 300
 MAX_POS_AGE_S = 60       # ignore positions older than this (seen_pos)
-LIVE_BUNDLE = Path(os.environ.get("DATA_DIR", "data")) / "models" / "live"
+DATA_DIR = Path(os.environ.get("DATA_DIR", "data"))
+LIVE_BUNDLE = DATA_DIR / "models" / "live"
 TRACK_S = 3 * 3600       # positions kept in memory for the live engine
 
 
@@ -52,6 +54,7 @@ class LivePoller:
         self.predictor = None
         self._bundle_mtime: float | None = None
         self.summary: dict | None = None
+        self.counts: deque[tuple[float, int]] = deque(maxlen=60)   # (poll time, aircraft in the 40 NM ring)
 
     def _load_predictor(self) -> None:
         """(Re)load the live model when its bundle appears or changes (after a promoted retrain)."""
@@ -96,6 +99,15 @@ class LivePoller:
             log.warning("live prediction failed", extra={"fields": {"error": repr(e)[:200]}})
             return {}
 
+    def _traffic(self, now: float, seen: list) -> dict | None:
+        """Aircraft visible in the ring now vs the usual number for this hour (airspace.traffic)."""
+        self.counts.append((now, sum(bool(traffic.in_ring(ac["lat"], ac["lon"])) for _, ac in seen)))
+        try:
+            return traffic.check(list(self.counts), traffic.load_usual(DATA_DIR), now)
+        except (OSError, ValueError, KeyError) as e:   # never break the map over a note
+            log.warning("traffic check failed", extra={"fields": {"error": repr(e)[:200]}})
+            return None
+
     def poll_once(self) -> None:
         r = self.session.get(URL.format(lat=DXB[0], lon=DXB[1], radius=RADIUS_NM), timeout=20)
         if r.status_code == 429:
@@ -124,7 +136,7 @@ class LivePoller:
             track = ac.get("track")
             dots.append([aid, round(ac["lat"], 3), round(ac["lon"], 3),
                          None if track is None else int(round(track)), preds.get(hx)])
-        self.snapshots.append((now, dots, self.summary))
+        self.snapshots.append((now, dots, self.summary, self._traffic(now, seen)))
         self.last_error = None
 
     def delayed(self, now: float | None = None) -> list[tuple]:

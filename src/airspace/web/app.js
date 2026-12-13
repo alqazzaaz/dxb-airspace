@@ -530,7 +530,11 @@ async function refreshLive() {
   card.classList.toggle("warn", !d.model_usable);
   const seen = q ? `Yesterday (${q.day}) the public receivers saw ${q.landings} DXB landings, ` +
     `and ${Math.round(q.complete_share * 100)}% of arrivals were tracked completely. ` : "No recent data check available. ";
-  card.textContent = seen + (useModel
+  const few = d.traffic && d.traffic.low;
+  if (few) card.classList.add("warn");
+  const now = few ? `Right now far fewer aircraft than usual are visible: about ${Math.round(d.traffic.seen)} inside the ring ` +
+    `instead of about ${Math.round(d.traffic.usual)} at this hour. The map may be missing flights. ` : "";
+  card.textContent = now + seen + (useModel
     ? `That is enough data, so live predictions are shown. The live feed gives one position every ${d.poll_s ?? 180} s, so a separate live model is used` +
       (t ? `; on held-out days it was off by about ${t.mae_model.toFixed(1)} min, vs ${Math.min(t.mae_persistence, t.mae_hour_mean).toFixed(1)} for the best simple rule.` : ".")
     : d.model_usable ? "That is enough data, but the live model is not available right now, so this is the typical value for the hour."
