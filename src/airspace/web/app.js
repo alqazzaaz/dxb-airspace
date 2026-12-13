@@ -521,10 +521,6 @@ async function refreshLive() {
     $("status-sub").textContent = useModel ? `No arrivals entered the area in the last 30 minutes, so this is the typical value for the hour${period}.`
       : "This is the typical value from the training period, not a live prediction.";
   }
-  setLevel("fc-text", "fc-swatch", null);
-  $("fc-lead").textContent = "Not available in live mode yet.";
-  $("outlook-card").classList.remove("alert");
-  $("outlook-label").textContent = "Early warning · next 30–60 min";
   const q = d.quality, t = d.live_model_test;
   const card = $("coverage-card");
   card.hidden = false;
@@ -564,7 +560,7 @@ function setMode(m) {
   $("tab-live").setAttribute("aria-selected", m === "live");
   $("status").className = `status ${m}`;
   $("timeline").classList.toggle("live", m === "live");
-  $("sectors-card").hidden = $("day-card").hidden = $("check-card").hidden = m === "live";
+  $("sectors-card").hidden = $("day-card").hidden = $("check-card").hidden = $("outlook-card").hidden = m === "live";
   clearInterval(live.timer);
   ripples.length = 0;
   if (m === "live") {
