@@ -105,6 +105,11 @@ checked every day against the next day's archive (the "Daily model check" card o
   The early-warning model has no schedule data, so it cannot see a bank of arrivals that has not
   started yet. Its gain over the time-of-day rule is modest: the warning catches slightly more heavy
   periods with slightly fewer false alarms, not dramatically more.
+- **Low visibility.** In the Aug – Nov 2025 backtest the error was 6.0 min when visibility was under 3 miles,
+  against 2.1 min at 5 miles or more (best simple rule: 9.2 vs 3.9). This is rare (2.7 % of flights, on 14
+  days), and it does not prove that the weather caused it. Adding weather reports (wind, visibility, fog,
+  dust, rain) as inputs did not measurably help: 2.23 vs 2.24 min, gain 0.01 [-0.01, 0.02], so they were left
+  out. Weather data: [Iowa Environmental Mesonet](https://mesonet.agron.iastate.edu), Iowa State University.
 - **Not modelled:** weather, runway closures, special events. Reasons for congestion are not claimed.
 
 ## How it works
