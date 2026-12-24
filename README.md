@@ -80,7 +80,14 @@ get a prediction. Simulated on the report days and on 2026:
 | Jul – Dec 2026 (46,302 arrivals) | **1.70** | 2.81 (persistence) | 93 % |
 
 These are simulations on archived data. The real live predictions are logged privately on the server and
-checked every day against the next day's archive (the "Daily model check" card on the page).
+checked every day against the next day's archive (the "Daily model check" card on the page). First 11 days
+of real live use:
+
+| Real live predictions | Model MAE | Best simple rule | Days the model was better |
+|---|---|---|---|
+| 12 – 22 Dec 2026 (3,103 arrivals) | **2.00** | 3.18 (hour of day) | 11 of 11 |
+
+The improvement (37 %) matches the simulation (37 % on the report days).
 
 **Learning curve** (scored on the selection period): 7 training days 3.39 min, 30 days 2.60, 60 days 2.56,
 133 days 2.52. It flattens after about two months, so more of the same kind of data helps little.
