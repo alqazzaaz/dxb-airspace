@@ -38,6 +38,7 @@ from airspace import livetrack as LT
 from airspace import traffic as TR
 from airspace import train as T
 from airspace import train_live as TL
+from airspace.coverage import day_quality
 
 DATA = Path(os.environ.get("DATA_DIR", "data"))
 MODELS = DATA / "models"
@@ -206,6 +207,18 @@ def post_promotion(base: Path = DATA) -> None:
         log("replay rebuilt", day=day)
 
 
+def late_days(base: Path, yesterday: str, back: int = 3) -> list[str]:
+    """Earlier days whose daily check ran before their archive data existed (the archive is sometimes
+    published late) and whose data has arrived since: their check is run again."""
+    out = []
+    for i in range(back, 0, -1):
+        day = (datetime.fromisoformat(yesterday) - timedelta(days=i)).strftime("%Y-%m-%d")
+        f = base / "monitoring" / f"{day}.json"
+        if f.exists() and json.loads(f.read_text()).get("quality") is None and day_quality(base, day):
+            out.append(day)
+    return out
+
+
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -232,6 +245,9 @@ def main(argv: list[str] | None = None) -> None:
     elif args.cmd == "daily":
         refresh()
         M.run(DATA, yesterday)
+        for day in late_days(DATA, yesterday):
+            log("daily check rerun: data arrived late", day=day)
+            M.run(DATA, day)
         if retrain():
             post_promotion()
 
