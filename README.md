@@ -1,6 +1,6 @@
 # Dubai arrival congestion: predicting holding and approach delays at DXB from open ADS-B data
 
-> **Disclaimer.** Experimental student project (M.Sc. learning project). Predictions are model estimates,
+> **Disclaimer.** Experimental personal project. Predictions are model estimates,
 > not official information from Dubai Airports, the GCAA or any airline. Do not use them for operational
 > or travel decisions. Aircraft are shown as anonymous dots; no identifiers are published.
 
