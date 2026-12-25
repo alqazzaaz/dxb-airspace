@@ -70,10 +70,10 @@ button { font: inherit; color: inherit; cursor: pointer; }
 #clock-time { font-size: 22px; letter-spacing: .04em; font-variant-numeric: tabular-nums; }
 .clock-zone { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .1em; }
 .repo-link {
-  padding: 6px 12px; border: 1px solid var(--line-2); font: 13px var(--head); letter-spacing: .12em;
-  text-transform: uppercase; color: var(--muted); text-decoration: none; transition: color .2s, border-color .2s;
+  display: flex; align-items: center; padding: 4px; color: var(--muted); transition: color .2s;
 }
-.repo-link:hover, .repo-link:focus-visible { color: var(--text); border-color: var(--amber); }
+.repo-link svg { display: block; }
+.repo-link:hover, .repo-link:focus-visible { color: var(--text); }
 .modes { display: flex; border: 1px solid var(--line-2); }
 .modes button {
   background: none; border: 0; padding: 6px 16px; font: 13px var(--head);
@@ -259,7 +259,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
   .brand-code { font-size: 18px; }
   #clock-time { font-size: 18px; }
   .modes button { padding: 6px 10px; font-size: 12px; }
-  .repo-link { padding: 6px 8px; font-size: 12px; letter-spacing: .06em; }
+  .repo-link svg { width: 20px; height: 20px; }
   .disclaimer { padding: 4px 10px; font-size: 10.5px; line-height: 1.35; }
 
   .symbology { top: 10px; left: 52px; }
