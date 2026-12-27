@@ -8,9 +8,9 @@ times come from the training days only, exactly as in production. The selection 
 never used, so the backtest cannot leak into the final, reported number.
 
 Reported per month (per-flight model and the 30-min forecast):
-- MAE of the model and of the simple rules (persistence, hour-of-day mean)
+- MAE of the model and of the baselines (persistence, hour-of-day mean)
 - 95 % bootstrap confidence intervals, resampling whole DAYS (flights on one day are not independent)
-- the model's gain over the best simple rule, with its own interval
+- the model's gain over the best baseline, with its own interval
 Plus, pooled over all months: error by hour of day, error by coverage level, and the worst days.
 """
 
@@ -41,7 +41,7 @@ def boot_ci(df: pd.DataFrame, col_err: str, n: int = N_BOOT, seed: int = 0) -> l
 
 
 def score(df: pd.DataFrame, y: str, preds: dict[str, str]) -> dict:
-    """MAE + day-bootstrap CI per predictor, and the gain of the model over the best simple rule."""
+    """MAE + day-bootstrap CI per predictor, and the gain of the model over the best baseline."""
     out = {"n": int(len(df)), "days": int(df.day.nunique()), "label_mean": round(float(df[y].mean()), 3)}
     for name, col in preds.items():
         df[f"err_{name}"] = (df[y] - df[col]).abs()

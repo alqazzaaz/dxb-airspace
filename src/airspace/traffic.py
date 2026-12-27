@@ -5,7 +5,7 @@ inside the 40 NM ring (average over the last WINDOW_S) with the usual number for
 the last KEEP_DAYS days that passed the daily data check. Below LOW_RATIO of it, the page shows a note.
 
 It is only a note, predictions stay visible: on Jul - Dec 2026 archive days simulated at the live poll rate,
-the model was still clearly better than the simple rules below half of the usual number (663 arrivals on
+the model was still clearly better than the baselines below half of the usual number (663 arrivals on
 95 days; error 0.8 - 1.2 min lower, 95 % interval; tested with a 30-min average). Limit of that test: only
 completely tracked arrivals
 have a known result. A low count can also simply mean fewer flights; the check cannot tell the two apart.

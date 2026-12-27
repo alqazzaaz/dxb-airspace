@@ -27,7 +27,7 @@ terminal area: holding, vectoring and speed control.
 Scored once on the held-out report days (21–31 Dec 2025), after all decisions were made on the selection
 period (see *Evaluation*). MAE in minutes of additional time per arrival.
 
-| Model | Model MAE | Best simple rule | Improvement |
+| Model | Model MAE | Best baseline | Improvement |
 |---|---|---|---|
 | Per-flight, predicted at ring entry (6,614 arrivals) | **2.72** | 5.02 (persistence) | 46 % |
 | Forecast: mean of arrivals entering 30–60 min ahead | **3.13** | 3.75 (hour of day) | 17 % |
@@ -38,14 +38,14 @@ period (see *Evaluation*). MAE in minutes of additional time per arrival.
 | Model | 0.79 | 0.58 |
 | Typical value for the hour | 0.76 | 0.55 |
 
-Simple rules = predict the recent average of landed flights (persistence) or the typical value for that hour
+Baselines = predict the recent average of landed flights (persistence) or the typical value for that hour
 of day. For scale: always predicting zero extra time gives an MAE of 9.3 min on the report days.
 
 **Walk-forward backtest.** To check that the result is not specific to late December, the per-flight model
 was retrained month by month on all earlier usable days (expanding window) and tested on the next month.
 95 % confidence intervals come from a bootstrap over days.
 
-| Test month | Training days | Model MAE | Best simple rule | Gain [95 % CI] |
+| Test month | Training days | Model MAE | Best baseline | Gain [95 % CI] |
 |---|---|---|---|---|
 | Aug 2025 | 31 | 2.46 | 3.56 | 1.09 [0.88, 1.38] |
 | Sep 2025 | 53 | 2.17 | 4.01 | 1.83 [1.65, 2.07] |
@@ -60,12 +60,12 @@ the reasons are outside the scope of this project. The 2026 tracks are about as 
 so these days are a real-world test with a different traffic level. The served model (trained on 2025 only,
 never retrained on 2026) scored on 145 days of Jul – Dec 2026:
 
-| | Model MAE | Best simple rule | Improvement |
+| | Model MAE | Best baseline | Improvement |
 |---|---|---|---|
 | Jul – Dec 2026 (50,978 arrivals) | **1.58** | 2.79 (persistence) | 43 % |
 
 All errors are lower because there was less waiting in 2026 (5.4 extra minutes per arrival on average);
-the fair comparison is the improvement over the simple rules, which stays at the 2025 level (42–46 %).
+the fair comparison is the improvement over the baselines, which stays at the 2025 level (42–46 %).
 
 **Live predictions.** The live feed is much coarser than the archive: one position per aircraft every
 3 minutes instead of every few seconds, and touchdowns are often not seen. So the live map uses its own
@@ -74,7 +74,7 @@ exactly as the live service does, and still learns the precise label from the fu
 model decides whether an aircraft in the ring is a DXB arrival (and not, say, landing at Sharjah); only those
 get a prediction. Simulated on the report days and on 2026:
 
-| Live model (3-min positions) | Model MAE | Best simple rule | DXB arrivals among shown predictions |
+| Live model (3-min positions) | Model MAE | Best baseline | DXB arrivals among shown predictions |
 |---|---|---|---|
 | Report days, Dec 2025 (5,761 arrivals) | **2.82** | 4.50 (persistence) | 99 % |
 | Jul – Dec 2026 (46,302 arrivals) | **1.70** | 2.81 (persistence) | 93 % |
@@ -83,7 +83,7 @@ These are simulations on archived data. The real live predictions are logged pri
 checked every day against the next day's archive (the "Daily model check" card on the page). First 11 days
 of real live use:
 
-| Real live predictions | Model MAE | Best simple rule | Days the model was better |
+| Real live predictions | Model MAE | Best baseline | Days the model was better |
 |---|---|---|---|
 | 12 – 22 Dec 2026 (3,103 arrivals) | **2.00** | 3.18 (hour of day) | 11 of 11 |
 
@@ -95,7 +95,7 @@ The improvement (37 %) matches the simulation (37 % on the report days).
 **Where it fails, honestly:**
 - **Coverage.** The data comes from volunteer receivers. Some months see almost every DXB arrival, others
   only ~25 %. Counting features then undercount traffic. A coverage-degradation experiment (randomly hiding
-  aircraft on the report days) shows where the model stops beating the simple rules:
+  aircraft on the report days) shows where the model stops beating the baselines:
 
   | Aircraft visible | 100 % | 75 % | 50 % | 25 % |
   |---|---|---|---|---|
@@ -113,7 +113,7 @@ The improvement (37 %) matches the simulation (37 % on the report days).
   started yet. Its gain over the time-of-day rule is modest: the warning catches slightly more heavy
   periods with slightly fewer false alarms, not dramatically more.
 - **Low visibility.** In the Aug – Nov 2025 backtest the error was 6.0 min when visibility was under 3 miles,
-  against 2.1 min at 5 miles or more (best simple rule: 9.2 vs 3.9). This is rare (2.7 % of flights, on 14
+  against 2.1 min at 5 miles or more (best baseline: 9.2 vs 3.9). This is rare (2.7 % of flights, on 14
   days), and it does not prove that the weather caused it. Adding weather reports (wind, visibility, fog,
   dust, rain) as inputs did not measurably help: 2.23 vs 2.24 min, gain 0.01 [-0.01, 0.02], so they were left
   out. Weather data: [Iowa Environmental Mesonet](https://mesonet.agron.iastate.edu), Iowa State University.
@@ -180,7 +180,7 @@ not exist; they are simply missing.
 - **Retraining trigger:** the set of usable days changed, or the label/feature code, evaluation rules or
   hyperparameters changed (fingerprint). Calendar retraining alone would refit the same data.
 - **Champion/challenger:** each model is gated on its own, on the selection period. It must beat the best
-  simple rule and be no worse than the champion. Every challenger is logged to MLflow and the model
+  baseline and be no worse than the champion. Every challenger is logged to MLflow and the model
   history. A promoted one gets the registry alias `champion`, and old champions are archived.
 - **Monitoring:** every day on yesterday's data: coverage, error vs baselines, and feature drift (PSI)
   split into data-collection drift and normal condition shifts. Alerts go to Sentry only when coverage is

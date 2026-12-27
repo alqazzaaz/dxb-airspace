@@ -533,7 +533,7 @@ async function refreshLive() {
     `instead of about ${Math.round(d.traffic.usual)} at this hour. The map may be missing flights. ` : "";
   card.textContent = now + seen + (useModel
     ? `That is enough data, so live predictions are shown. The live feed gives one position every ${d.poll_s ?? 180} s, so a separate live model is used` +
-      (t ? `; on held-out days it was off by about ${t.mae_model.toFixed(1)} min, vs ${Math.min(t.mae_persistence, t.mae_hour_mean).toFixed(1)} for the best simple rule.` : ".")
+      (t ? `; on held-out days it was off by about ${t.mae_model.toFixed(1)} min, vs ${Math.min(t.mae_persistence, t.mae_hour_mean).toFixed(1)} for the best baseline.` : ".")
     : d.model_usable ? "That is enough data, but the live model is not available right now, so this is the typical value for the hour."
     : "That is too little data for reliable predictions, so live mode shows the typical value for the hour.") +
     " The map shows only the aircraft the receivers can see." + (d.last_error ? ` Last poll: ${d.last_error}.` : "");
@@ -661,7 +661,7 @@ function drawAcc() {
   let ym = y(last.model) + 4, yb = y(last.base) + 4;
   if (Math.abs(ym - yb) < 13) { if (ym > yb) ym = yb + 13; else yb = ym + 13; }
   el("text", { x: W - R + 8, y: ym, class: "end-label" }, svg).textContent = `Model ${last.model.toFixed(1)}`;
-  el("text", { x: W - R + 8, y: yb, class: "end-label" }, svg).textContent = `Simple rule ${last.base.toFixed(1)}`;
+  el("text", { x: W - R + 8, y: yb, class: "end-label" }, svg).textContent = `Baseline ${last.base.toFixed(1)}`;
 
   // hover: nearest training size
   const hit = el("rect", { x: L, y: T, width: W - L - R, height: H - T - B, fill: "transparent" }, svg);
@@ -674,7 +674,7 @@ function drawAcc() {
     tip.hidden = false;
     tip.style.left = `${x(r.days) / W * b.width}px`;
     tip.innerHTML = `<span class="t">${r.days} days of training</span><br>Model ${r.model.toFixed(2)} min<br>` +
-      `<span class="t">Best simple rule ${r.base.toFixed(2)} (${r.which})</span>`;
+      `<span class="t">Best baseline ${r.base.toFixed(2)} (${r.which})</span>`;
   };
   hit.onmouseleave = () => { tip.hidden = true; cross.setAttribute("visibility", "hidden"); };
 
@@ -684,7 +684,7 @@ function drawAcc() {
   $("acc-text").innerHTML = `Each point is the same model trained on the N days right before ${sel[0]} and ` +
     `scored on the same ${nSel} later days (${sel[0]} to ${sel[1]}), so the points are comparable. ` +
     `${ACC_NAMES[accModel]}: average error ${first.model.toFixed(1)} min with ${first.days} days, ${last.model.toFixed(1)} with ${last.days}` +
-    ` (best simple rule ${last.base.toFixed(1)}).`;
+    ` (best baseline ${last.base.toFixed(1)}).`;
 }
 
 function renderMonitoring(d) {
@@ -695,7 +695,7 @@ function renderMonitoring(d) {
   const pf = r => r.per_flight ? `${r.per_flight.mae_model.toFixed(1)} <span class="muted">/ ${r.per_flight.mae_hour_mean.toFixed(1)}</span>` : "–";
   const lv = reps.find(r => r.live?.mae_model != null)?.live;
   const liveTxt = lv ? `. Live predictions (${lv.n_checked} checked): ${lv.mae_model.toFixed(1)} min vs ` +
-    `${Math.min(lv.mae_hour_mean, lv.mae_persistence).toFixed(1)} for the best simple rule` : "";
+    `${Math.min(lv.mae_hour_mean, lv.mae_persistence).toFixed(1)} for the best baseline` : "";
   $("mon-table").innerHTML = `<caption>Error: model / typical value of the hour (min)${liveTxt}</caption>` +
     `<tr><th>Day</th><th title="DXB landings seen · share of arrivals tracked completely">Data</th><th>Error</th><th>Status</th></tr>` +
     reps.map(r => `<tr title="${esc((r.alerts || []).join("; "))}"><td>${r.day.slice(5)}</td>` +
@@ -723,7 +723,7 @@ function renderAccuracy() {
   const list = Object.values(runs).sort((a, b) => b.at.localeCompare(a.at));
   if (!list.length) { $("acc-hist").innerHTML = ""; return; }
   const f = h => h ? `${h.mae_model.toFixed(2)} <span class="muted">/ ${h.mae_best_baseline.toFixed(2)}</span>` : "–";
-  $("acc-hist").innerHTML = `<caption>Training runs (error on the held-out report days: model / best simple rule, min)</caption>` +
+  $("acc-hist").innerHTML = `<caption>Training runs (error on the held-out report days: model / best baseline, min)</caption>` +
     `<tr><th>Trained</th><th>Data</th><th>Per-flight</th><th>Forecast</th></tr>` +
     list.map(r => `<tr><td>${r.at.slice(0, 10)}</td><td>${r.days} d</td><td>${f(r.per_flight)}</td><td>${f(r.forecast_30_60)}</td></tr>` +
       ((r.per_flight?.note || r.forecast_30_60?.note) ? `<tr class="note-row"><td colspan="4">${esc(r.per_flight?.note || r.forecast_30_60?.note)}</td></tr>` : "")).join("");
@@ -752,7 +752,7 @@ function renderAccuracy() {
     `Per-flight prediction: average error ${t.mae_model.toFixed(1)} min, vs ${t.mae_hour_mean.toFixed(1)} for the typical value of the hour ` +
     `and ${t.mae_persistence.toFixed(1)} for "same as the last hour". 30–60 min forecast: ${fc.mae_model.toFixed(1)} min vs ` +
     `${fc.mae_hour_mean.toFixed(1)} for the typical value. As a warning for Heavy or worse: ${Math.round(wm.precision * 100)}% of its ` +
-    `warnings were right and it caught ${Math.round(wm.recall * 100)}% of Heavy periods (the typical-value rule: ` +
+    `warnings were right and it caught ${Math.round(wm.recall * 100)}% of Heavy periods (the hour-of-day baseline: ` +
     `${Math.round(wh.precision * 100)}% / ${Math.round(wh.recall * 100)}%). A modest gain: without flight schedules it only sees ` +
     `traffic once it is close to Dubai.`;
 
