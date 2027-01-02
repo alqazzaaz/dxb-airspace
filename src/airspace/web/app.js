@@ -497,6 +497,8 @@ async function loadReplay(day) {
 async function refreshLive() {
   let d;
   try { d = await (await fetch("api/live")).json(); } catch { return; }
+  // paused by the author while this page was open: switch to the paused view
+  if (d.paused) { meta.live_paused = true; live.snaps.clear(); live.data = null; if (mode === "live") setMode("live"); return; }
   live.data = d;
   for (const s of d.snapshots) live.snaps.set(s.t, new Map(s.dots.map(x => [x[0], x])));
   const keep = [...live.snaps.keys()].sort((a, b) => a - b).slice(-6);
@@ -621,6 +623,7 @@ function loop(now) {
       updatePlayhead();
     } else if (mode === "live") {
       sc = liveScene();
+      if (meta.live_paused) $("clock-time").textContent = hhmm(Date.now() / 1000);   // paused: current Dubai time
     }
     if (sc) {
       drawPlanes(sc);
