@@ -36,6 +36,16 @@
     <div id="map" aria-label="Map of the airspace around Dubai International"></div>
     <canvas id="sky" aria-hidden="true"></canvas>
     <div id="plane-tip" class="plane-tip" hidden></div>
+    <div class="paused-ov" id="paused-ov" hidden>
+      <div class="paused-in" role="status">
+        <div class="paused-bars" aria-hidden="true"><i></i><i></i></div>
+        <h2>Live mode paused</h2>
+        <p>Live mode is temporarily paused by the author as a precaution, for reasons outside the scope of this
+          project. Replays of past days remain available.</p>
+        <span class="paused-sig">Abdullah Al-Qazzaz, project author</span>
+        <button class="paused-link" id="paused-replay">Open replay</button>
+      </div>
+    </div>
     <div class="symbology" role="radiogroup" aria-label="Aircraft symbols">
       <button role="radio" data-sym="plane" aria-checked="true">Aircraft</button>
       <button role="radio" data-sym="radar" aria-checked="false">Radar</button>
@@ -53,6 +63,10 @@
       <button class="sheet-handle" id="sheet-handle" aria-expanded="false" aria-controls="panel">
         <span id="sheet-label">Show details</span><i aria-hidden="true"></i>
       </button>
+      <section class="card paused-card" id="paused-card" hidden>
+        <div class="eyebrow">Live mode</div>
+        <p class="lead">Temporarily unavailable</p>
+      </section>
       <section class="card reveal status-card" id="status-card">
         <div class="eyebrow" id="status-label">Arrival congestion status</div>
         <div class="level-row">

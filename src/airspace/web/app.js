@@ -563,6 +563,15 @@ function setMode(m) {
   $("sectors-card").hidden = $("day-card").hidden = $("check-card").hidden = $("outlook-card").hidden = m === "live";
   clearInterval(live.timer);
   ripples.length = 0;
+  // live mode paused by the author (api.live_paused): overlay on the map, no live data requested
+  const paused = m === "live" && !!meta.live_paused;
+  document.body.classList.toggle("live-paused", paused);
+  $("paused-ov").hidden = $("paused-card").hidden = !paused;
+  if (paused) {
+    $("status-text").textContent = "Live · paused";
+    showSectors(null);
+    return;
+  }
   if (m === "live") {
     $("status-text").textContent = `Live · ≥ ${meta.live_delay_s / 60} min delay`;
     showSectors(null);
@@ -791,6 +800,7 @@ function renderAccuracy() {
   if (new URLSearchParams(location.search).get("sheet") === "open") $("sheet-handle").click();
   $("tab-replay").onclick = () => setMode("replay");
   $("tab-live").onclick = () => setMode("live");
+  $("paused-replay").onclick = () => setMode("replay");
 
   const svg = $("chart");
   let dragging = false;

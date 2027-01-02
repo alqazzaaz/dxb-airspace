@@ -351,3 +351,31 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .acc-table .note-row td { color: var(--muted); font-size: 11px; padding-top: 0; }
 .acc-table .st-alert { color: var(--r3); }
 .acc-table .st-low { color: var(--muted); }
+
+/* ---------------------------------------------------------------- live mode paused by the author
+   (owner switch, see api.live_paused): the map is dimmed and blurred, the panel says "Temporarily unavailable" */
+.paused-ov {
+  position: absolute; inset: 0; z-index: 950; display: grid; place-items: center; padding: 24px;
+  background: radial-gradient(ellipse at center, rgba(10, 14, 19, .8) 0%, rgba(10, 14, 19, .62) 65%, rgba(10, 14, 19, .55) 100%);
+  -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px);
+}
+.paused-ov[hidden] { display: none; }
+.paused-in { max-width: 520px; text-align: center; }
+.paused-bars { display: inline-flex; gap: 7px; margin-bottom: 20px; }
+.paused-bars i { width: 6px; height: 30px; background: var(--amber); }
+.paused-in h2 { margin: 0 0 14px; font: 500 26px var(--head); letter-spacing: .02em; color: var(--text); }
+.paused-in p { margin: 0 0 14px; color: var(--text-2); font-size: 16px; line-height: 1.6; }
+.paused-sig { display: block; margin-bottom: 20px; color: var(--muted); font-size: 14px; }
+.paused-link {
+  background: none; border: 0; padding: 0 0 2px; color: var(--amber); font-size: 14px;
+  border-bottom: 1px solid rgba(227, 154, 30, .45);
+}
+.paused-link:hover, .paused-link:focus-visible { border-bottom-color: var(--amber); }
+body.live-paused .panel { z-index: 960; }
+body.live-paused .panel > .card:not(#paused-card), body.live-paused .panel > details { display: none !important; }
+@media (max-width: 820px) {
+  .paused-ov { padding-bottom: calc(var(--peek) + 24px); }
+  .paused-bars i { height: 24px; }
+  .paused-in h2 { font-size: 22px; }
+  .paused-in p { font-size: 15px; }
+}

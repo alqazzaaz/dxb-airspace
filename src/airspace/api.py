@@ -33,6 +33,7 @@ DATA_DIR = Path(os.environ.get("DATA_DIR", "data"))
 BUNDLE_DIR = Path(os.environ.get("BUNDLE_DIR", DATA_DIR / "models" / "latest"))
 FORECAST_DIR = Path(os.environ.get("FORECAST_DIR", DATA_DIR / "models" / "forecast"))
 REPLAY_DIR = DATA_DIR / "derived" / "replay"
+LIVE_DIR = Path(os.environ.get("LIVE_DIR", DATA_DIR / "live"))
 DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 DUBAI = ZoneInfo("Asia/Dubai")
 
@@ -42,6 +43,13 @@ visits: Counter | None = None
 
 def meta() -> dict:
     return json.loads((BUNDLE_DIR / "meta.json").read_text())
+
+
+def live_paused() -> bool:
+    """Owner switch: the file LIVE_DIR/PAUSED hides live mode on the page (`touch ~/airspace/live/PAUSED`,
+    remove it to undo; no restart needed). Polling and the private prediction log keep running, so the
+    daily check of live predictions continues."""
+    return (LIVE_DIR / "PAUSED").exists()
 
 
 @asynccontextmanager
@@ -104,6 +112,7 @@ def api_meta() -> dict:
         "sectors": SECTORS["DXB"],
         "runways": [r["ends"] for r in load_runways()["DXB"]["runways"]],
         "live_delay_s": DELAY_S,
+        "live_paused": live_paused(),
     }
 
 
@@ -202,6 +211,8 @@ def live_model_test() -> dict | None:
 
 @app.get("/api/live")
 def api_live() -> dict:
+    if live_paused():
+        return {"paused": True}
     m = meta()
     snaps = poller.delayed() if poller else []
     q = coverage_estimate()
